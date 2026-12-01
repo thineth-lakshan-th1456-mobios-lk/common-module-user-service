@@ -3,8 +3,14 @@
 .env.*
 !.env.example
 
+# RSA / TLS keys
+*.pem
+*.key
+keys/
+
 # Dependencies
 node_modules/
+package-lock.json
 
 # NestJS / TypeScript build outputs
 dist/

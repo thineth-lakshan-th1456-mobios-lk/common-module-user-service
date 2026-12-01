@@ -1,4 +1,8 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  AuthenticatedRequest,
+  JwtAuthGuard,
+} from '../auth/jwt/jwt-auth.guard';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { UsersService } from './users.service';
 
@@ -15,8 +19,18 @@ export class UsersController {
   }
 
   /**
+   * Returns the authenticated user's JWT claims.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Get('me')
+  me(@Req() req: AuthenticatedRequest) {
+    return req.user;
+  }
+
+  /**
    * Lists all registered users in PostgreSQL.
    */
+  @UseGuards(JwtAuthGuard)
   @Get()
   findAll() {
     return this.usersService.findAll();
@@ -25,6 +39,7 @@ export class UsersController {
   /**
    * Lists Outbox events in PostgreSQL.
    */
+  @UseGuards(JwtAuthGuard)
   @Get('outbox')
   findOutbox() {
     return this.usersService.findOutbox();

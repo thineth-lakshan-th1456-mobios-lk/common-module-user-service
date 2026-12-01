@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ClientsModule, Transport } from '@nestjs/microservices';
+import { JwtAuthModule } from '../auth/jwt/jwt.module';
 import { DatabaseService } from '../database/database.service';
 import { OutboxService } from './outbox.service';
 import { UsersController } from './users.controller';
@@ -7,6 +8,7 @@ import { UsersService } from './users.service';
 
 @Module({
   imports: [
+    JwtAuthModule,
     ClientsModule.register([
       {
         name: 'AUTH_SERVICE',
