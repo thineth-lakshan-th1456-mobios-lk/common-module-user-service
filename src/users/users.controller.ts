@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Post } from '@nestjs/common';
+import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { UsersService } from './users.service';
 
+@ApiTags('Users (Legacy / Internal)')
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
@@ -15,16 +17,9 @@ export class UsersController {
   }
 
   /**
-   * Lists all registered users in PostgreSQL.
-   */
-  @Get()
-  findAll() {
-    return this.usersService.findAll();
-  }
-
-  /**
    * Lists Outbox events in PostgreSQL.
    */
+  @ApiExcludeEndpoint()
   @Get('outbox')
   findOutbox() {
     return this.usersService.findOutbox();

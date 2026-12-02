@@ -1,0 +1,6 @@
+services:
+  user_service:
+    image: user-service:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
