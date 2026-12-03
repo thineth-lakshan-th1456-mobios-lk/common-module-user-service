@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { RevocationModule } from '../revocation/revocation.module';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import {
   JWT_ALGORITHM,
@@ -24,6 +25,7 @@ function loadPublicKey(): string {
 
 @Module({
   imports: [
+    RevocationModule,
     JwtModule.registerAsync({
       useFactory: () => ({
         publicKey: loadPublicKey(),
@@ -36,6 +38,6 @@ function loadPublicKey(): string {
     }),
   ],
   providers: [JwtAuthService, JwtAuthGuard],
-  exports: [JwtAuthService, JwtAuthGuard],
+  exports: [JwtAuthService, JwtAuthGuard, RevocationModule],
 })
 export class JwtAuthModule {}
