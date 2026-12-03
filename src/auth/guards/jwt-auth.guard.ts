@@ -3,10 +3,13 @@ import {
   ExecutionContext,
   HttpStatus,
   Injectable,
+  Optional,
 } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
 import { ApiErrorException } from '../../common/errors/api-error.exception';
+import { ALLOW_REACTIVATION_TOKEN_KEY } from '../decorators/allow-reactivation-token.decorator';
 import { IntrospectionService } from '../introspection.service';
 import { JwksService } from '../jwks.service';
 
@@ -15,6 +18,8 @@ export interface AuthenticatedPrincipal {
   email?: string;
   jti: string;
   permissions: string[];
+  tokenUse?: 'access' | 'reactivation';
+  scope?: string;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -37,6 +42,7 @@ export class JwtAuthGuard implements CanActivate {
     private readonly jwtService: JwtService,
     private readonly jwksService: JwksService,
     private readonly introspectionService: IntrospectionService,
+    @Optional() private readonly reflector?: Reflector,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -138,6 +144,39 @@ export class JwtAuthGuard implements CanActivate {
       );
     }
 
+    const allowReactivationToken = Boolean(
+      this.reflector?.getAllAndOverride<boolean>(ALLOW_REACTIVATION_TOKEN_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]),
+    );
+
+    const claimTokenUse =
+      verified.token_use === 'reactivation' ? 'reactivation' : 'access';
+
+    if (
+      verified.token_use !== undefined &&
+      verified.token_use !== 'access' &&
+      verified.token_use !== 'reactivation'
+    ) {
+      throw new ApiErrorException(
+        HttpStatus.UNAUTHORIZED,
+        'AUTH_TOKEN_INVALID',
+        'Unsupported token_use claim',
+      );
+    }
+
+    if (
+      claimTokenUse === 'reactivation' &&
+      (!allowReactivationToken || verified.scope !== 'account:reactivate')
+    ) {
+      throw new ApiErrorException(
+        HttpStatus.UNAUTHORIZED,
+        'AUTH_TOKEN_INVALID',
+        'Reactivation token cannot be used on this endpoint',
+      );
+    }
+
     const introspection = await this.introspectionService.introspect(
       token,
       correlationId,
@@ -147,6 +186,19 @@ export class JwtAuthGuard implements CanActivate {
         HttpStatus.UNAUTHORIZED,
         'AUTH_TOKEN_REVOKED',
         'Access token has been revoked or is no longer active',
+      );
+    }
+
+    const effectiveTokenUse = introspection.tokenUse ?? claimTokenUse;
+    if (
+      effectiveTokenUse === 'reactivation' &&
+      (!allowReactivationToken ||
+        (introspection.scope ?? verified.scope) !== 'account:reactivate')
+    ) {
+      throw new ApiErrorException(
+        HttpStatus.UNAUTHORIZED,
+        'AUTH_TOKEN_INVALID',
+        'Reactivation token cannot be used on this endpoint',
       );
     }
 
@@ -160,7 +212,14 @@ export class JwtAuthGuard implements CanActivate {
         introspection.email ??
         (typeof verified.email === 'string' ? verified.email : undefined),
       jti: verified.jti,
-      permissions: introspection.permissions ?? claimPermissions,
+      permissions:
+        effectiveTokenUse === 'reactivation'
+          ? []
+          : (introspection.permissions ?? claimPermissions),
+      tokenUse: effectiveTokenUse,
+      scope:
+        introspection.scope ??
+        (typeof verified.scope === 'string' ? verified.scope : undefined),
     };
 
     return true;

@@ -13,7 +13,6 @@ import { firstValueFrom, timeout } from 'rxjs';
 import { DatabaseService } from '../database/database.service';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { ResponseField, SortField } from './dto/search-users.dto';
-import { OutboxRow } from './outbox.service';
 import { ParsedSearchBody, ParsedSearchQuery } from './pipes/user-search.pipes';
 
 interface CreateCredentialsResponse {
@@ -339,6 +338,12 @@ export class UsersService implements OnModuleInit {
       }
     }
 
+    // Exclude soft-deleted (status = 'DELETED') accounts by default unless caller explicitly
+    // filters by status or deletedAt.
+    if (f?.status === undefined && f?.deletedAt === undefined) {
+      clauses.push("u.status <> 'DELETED'");
+    }
+
     const whereSql =
       clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
     return { whereSql, params };
@@ -402,15 +407,5 @@ export class UsersService implements OnModuleInit {
       return value.toISOString();
     }
     return new Date(value).toISOString();
-  }
-
-  /**
-   * Lists Outbox events from PostgreSQL for inspection.
-   */
-  async findOutbox(): Promise<OutboxRow[]> {
-    const res = await this.db.query<OutboxRow>(
-      'SELECT id, event_type, payload, status, attempts, last_error, created_at, processed_at FROM outbox ORDER BY created_at DESC LIMIT 50',
-    );
-    return res.rows;
   }
 }

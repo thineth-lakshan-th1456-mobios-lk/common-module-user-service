@@ -10,7 +10,16 @@ export const ALLOWED_RESPONSE_FIELDS = [
   'createdAt',
   'updatedAt',
 ] as const;
-export const ALLOWED_STATUS_VALUES = ['ACTIVE', 'PENDING', 'SUSPENDED'] as const;
+export const ALLOWED_STATUS_VALUES = [
+  'ACTIVE',
+  'PENDING',
+  'SUSPENDED',
+  'PENDING_DEACTIVATION',
+  'DEACTIVATED',
+  'PENDING_DELETION',
+  'PENDING_REACTIVATION',
+  'DELETED',
+] as const;
 export const ALLOWED_FILTER_FIELDS = [
   'status',
   'name',

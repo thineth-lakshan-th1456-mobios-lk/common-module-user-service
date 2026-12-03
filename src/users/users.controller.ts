@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Post } from '@nestjs/common';
-import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
+import { ApiTags } from '@nestjs/swagger';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { UsersService } from './users.service';
 
@@ -14,15 +14,6 @@ export class UsersController {
   @Post('register')
   register(@Body() registerUserDto: RegisterUserDto) {
     return this.usersService.register(registerUserDto);
-  }
-
-  /**
-   * Lists Outbox events in PostgreSQL.
-   */
-  @ApiExcludeEndpoint()
-  @Get('outbox')
-  findOutbox() {
-    return this.usersService.findOutbox();
   }
 
   /**
