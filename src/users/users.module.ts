@@ -41,6 +41,7 @@ import { UsersService } from './users.service';
     UsersController,
     UsersProfileController,
     UsersSearchController,
+    UsersProfileController,
     UsersLifecycleController,
     UsersSagaController,
   ],

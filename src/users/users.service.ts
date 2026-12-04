@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  HttpStatus,
   Inject,
   Injectable,
   InternalServerErrorException,
@@ -10,7 +11,10 @@ import {
 import { ClientProxy } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
 import { firstValueFrom, timeout } from 'rxjs';
+import { AuthenticatedPrincipal } from '../auth/guards/jwt-auth.guard';
+import { ApiErrorException } from '../common/errors/api-error.exception';
 import { DatabaseService } from '../database/database.service';
+import { CompleteProfileDto } from './dto/complete-profile.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { ResponseField, SortField } from './dto/search-users.dto';
 import { ParsedSearchBody, ParsedSearchQuery } from './pipes/user-search.pipes';
@@ -59,6 +63,8 @@ const SELECT_COLUMN_MAP: Record<ResponseField, string> = {
 function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, '\\$&');
 }
+
+const SOCIAL_OAUTH_PROVIDERS = ['google', 'apple', 'facebook'] as const;
 
 @Injectable()
 export class UsersService implements OnModuleInit {
@@ -407,5 +413,248 @@ export class UsersService implements OnModuleInit {
       return value.toISOString();
     }
     return new Date(value).toISOString();
+  }
+
+  private assertValidDob(rawDob: string): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawDob);
+    if (!match) {
+      throw new ApiErrorException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'dob must be a valid date in YYYY-MM-DD format',
+        [{ field: 'dob', code: 'VALIDATION_ERROR', message: 'Invalid date format' }],
+      );
+    }
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    if (
+      parsed.getUTCFullYear() !== year ||
+      parsed.getUTCMonth() + 1 !== month ||
+      parsed.getUTCDate() !== day
+    ) {
+      throw new ApiErrorException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'dob must be a valid calendar date',
+        [{ field: 'dob', code: 'VALIDATION_ERROR', message: 'Invalid calendar date' }],
+      );
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (rawDob > todayIso) {
+      throw new ApiErrorException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'dob cannot be in the future',
+        [{ field: 'dob', code: 'VALIDATION_ERROR', message: 'Date cannot be in the future' }],
+      );
+    }
+
+    return rawDob;
+  }
+
+  /**
+   * Completes onboarding profile fields for an eligible verified Social OAuth user.
+   */
+  async completeProfile(
+    principal: AuthenticatedPrincipal,
+    dto: CompleteProfileDto,
+    correlationId: string,
+  ) {
+    const userId = principal.sub;
+    const dob = this.assertValidDob(dto.dob.trim());
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const mobileNumber = dto.mobile_number.trim();
+
+    const provider = principal.provider?.trim().toLowerCase();
+    if (
+      !provider ||
+      !(SOCIAL_OAUTH_PROVIDERS as readonly string[]).includes(provider)
+    ) {
+      throw new ApiErrorException(
+        HttpStatus.FORBIDDEN,
+        'OAUTH_PROVIDER_NOT_ELIGIBLE',
+        'Profile completion is only available for eligible social OAuth accounts',
+      );
+    }
+
+    if (principal.emailVerified !== true) {
+      throw new ApiErrorException(
+        HttpStatus.FORBIDDEN,
+        'EMAIL_NOT_VERIFIED',
+        'A verified provider email is required to complete profile',
+      );
+    }
+
+    try {
+      const updated = await this.db.withTransaction(async (client) => {
+        const userRes = await client.query<{
+          id: string;
+          email: string;
+          status: string;
+          profile_completed: boolean;
+        }>(
+          `SELECT id, email, status, profile_completed
+           FROM users
+           WHERE id = $1
+           FOR UPDATE`,
+          [userId],
+        );
+
+        const userRow = userRes.rows[0];
+        if (!userRow) {
+          throw new ApiErrorException(
+            HttpStatus.NOT_FOUND,
+            'USER_NOT_FOUND',
+            'Authenticated user profile was not found',
+          );
+        }
+
+        if (userRow.profile_completed) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'PROFILE_ALREADY_COMPLETED',
+            'User profile has already been completed',
+          );
+        }
+
+        if (userRow.status !== 'ACTIVE') {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'INVALID_ACCOUNT_STATE',
+            `Profile cannot be completed when account status is ${userRow.status}`,
+          );
+        }
+
+        const emailConflict = await client.query<{ id: string }>(
+          `SELECT id
+           FROM users
+           WHERE LOWER(email) = LOWER($1) AND id <> $2
+           LIMIT 1`,
+          [normalizedEmail, userId],
+        );
+        if (emailConflict.rows.length > 0) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'EMAIL_ALREADY_EXISTS',
+            'Email address is already associated with another account',
+            [{ field: 'email', code: 'EMAIL_ALREADY_EXISTS', message: 'Email already in use' }],
+          );
+        }
+
+        const authoritativeEmail = userRow.email.trim().toLowerCase();
+        const trustedTokenEmail = principal.email?.trim().toLowerCase();
+        if (
+          normalizedEmail !== authoritativeEmail ||
+          (trustedTokenEmail && normalizedEmail !== trustedTokenEmail)
+        ) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'EMAIL_CHANGE_VERIFICATION_REQUIRED',
+            'Submitted email must match your verified account email; changing email without verified email delivery is not permitted',
+            [
+              {
+                field: 'email',
+                code: 'EMAIL_CHANGE_VERIFICATION_REQUIRED',
+                message: 'Email cannot be replaced without verified ownership',
+              },
+            ],
+          );
+        }
+
+        const mobileConflict = await client.query<{ id: string }>(
+          `SELECT id
+           FROM users
+           WHERE mobile_number = $1 AND id <> $2
+           LIMIT 1`,
+          [mobileNumber, userId],
+        );
+        if (mobileConflict.rows.length > 0) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'MOBILE_NUMBER_ALREADY_EXISTS',
+            'Mobile number is already associated with another account',
+            [
+              {
+                field: 'mobile_number',
+                code: 'MOBILE_NUMBER_ALREADY_EXISTS',
+                message: 'Mobile number already in use',
+              },
+            ],
+          );
+        }
+
+        const res = await client.query<{
+          id: string;
+          email: string;
+          gender: string;
+          dob: string;
+          mobile_number: string;
+          profile_completed: boolean;
+          profile_completed_at: Date | string;
+        }>(
+          `UPDATE users
+           SET gender = $2,
+               dob = $3::date,
+               mobile_number = $4,
+               profile_completed = TRUE,
+               profile_completed_at = COALESCE(profile_completed_at, NOW()),
+               updated_at = NOW(),
+               version = version + 1
+           WHERE id = $1
+           RETURNING id, email, gender, dob::text AS dob, mobile_number, profile_completed, profile_completed_at`,
+          [userId, dto.gender, dob, mobileNumber],
+        );
+        return res.rows[0];
+      });
+
+      this.logger.log(
+        `[correlationId=${correlationId}] Completed profile for user=${updated.id}`,
+      );
+
+      return {
+        success: true,
+        message: 'Profile completed successfully',
+        data: {
+          userId: updated.id,
+          email: updated.email,
+          gender: updated.gender,
+          dob: updated.dob,
+          mobile_number: updated.mobile_number,
+          profile_completed: updated.profile_completed,
+          profile_completed_at: this.toIsoString(updated.profile_completed_at),
+        },
+      };
+    } catch (error) {
+      if (error instanceof ApiErrorException) {
+        throw error;
+      }
+
+      const pgErr = error as { code?: string; constraint?: string };
+      if (pgErr?.code === '23505') {
+        if (pgErr.constraint === 'uq_users_mobile_number') {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'MOBILE_NUMBER_ALREADY_EXISTS',
+            'Mobile number is already associated with another account',
+          );
+        }
+        if (
+          pgErr.constraint === 'users_email_key' ||
+          pgErr.constraint === 'uq_users_email_lower'
+        ) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'EMAIL_ALREADY_EXISTS',
+            'Email address is already associated with another account',
+          );
+        }
+      }
+
+      throw error;
+    }
   }
 }

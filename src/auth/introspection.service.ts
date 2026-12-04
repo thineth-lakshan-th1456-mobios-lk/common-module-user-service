@@ -9,6 +9,8 @@ export interface IntrospectionResult {
   jti?: string;
   tokenUse?: 'access' | 'reactivation';
   scope?: string;
+  provider?: string;
+  emailVerified?: boolean;
 }
 
 @Injectable()
@@ -85,6 +87,12 @@ export class IntrospectionService {
         tokenUse:
           payload.tokenUse === 'reactivation' ? 'reactivation' : 'access',
         scope: typeof payload.scope === 'string' ? payload.scope : undefined,
+        provider:
+          typeof payload.provider === 'string' ? payload.provider : undefined,
+        emailVerified:
+          typeof payload.emailVerified === 'boolean'
+            ? payload.emailVerified
+            : undefined,
       };
     } catch (error) {
       if (error instanceof ApiErrorException) {

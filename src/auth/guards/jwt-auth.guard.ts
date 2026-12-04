@@ -20,6 +20,8 @@ export interface AuthenticatedPrincipal {
   permissions: string[];
   tokenUse?: 'access' | 'reactivation';
   scope?: string;
+  provider?: string;
+  emailVerified?: boolean;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -220,6 +222,14 @@ export class JwtAuthGuard implements CanActivate {
       scope:
         introspection.scope ??
         (typeof verified.scope === 'string' ? verified.scope : undefined),
+      provider:
+        introspection.provider ??
+        (typeof verified.provider === 'string' ? verified.provider : undefined),
+      emailVerified:
+        introspection.emailVerified ??
+        (typeof verified.email_verified === 'boolean'
+          ? verified.email_verified
+          : undefined),
     };
 
     return true;
