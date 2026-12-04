@@ -1,13 +1,16 @@
 import { Module } from '@nestjs/common';
 import { ClientsModule, Transport } from '@nestjs/microservices';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtAuthModule } from '../auth/jwt/jwt.module';
 import { DatabaseService } from '../database/database.service';
+import { USER_ENTITIES } from '../entities';
 import { OutboxService } from './outbox.service';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 
 @Module({
   imports: [
+    TypeOrmModule.forFeature(USER_ENTITIES),
     JwtAuthModule,
     ClientsModule.register([
       {

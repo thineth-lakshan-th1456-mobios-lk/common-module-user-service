@@ -8,6 +8,16 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
+    "typeorm": "typeorm-ts-node-commonjs -d src/database/data-source.ts",
+    "migration:generate": "typeorm-ts-node-commonjs migration:generate -d src/database/data-source.ts",
+    "migration:create": "typeorm-ts-node-commonjs migration:create",
+    "migration:run": "typeorm-ts-node-commonjs migration:run -d src/database/data-source.ts",
+    "migration:revert": "typeorm-ts-node-commonjs migration:revert -d src/database/data-source.ts",
+    "migration:show": "typeorm-ts-node-commonjs migration:show -d src/database/data-source.ts",
+    "migration:run:prod": "node ./node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js",
+    "migration:run:locked": "node dist/database/run-migrations.js",
+    "migration:show:prod": "node ./node_modules/typeorm/cli.js migration:show -d dist/database/data-source.js",
+    "start:migrate:prod": "node dist/database/run-migrations.js && node dist/main",
     "test": "jest"
   },
   "dependencies": {
@@ -16,14 +26,17 @@
     "@nestjs/jwt": "^10.2.0",
     "@nestjs/microservices": "^10.4.4",
     "@nestjs/platform-express": "^10.4.4",
+    "@nestjs/typeorm": "^11.0.3",
     "amqp-connection-manager": "^4.1.14",
     "amqplib": "^0.10.4",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
+    "dotenv": "^18.0.10",
     "ioredis": "^6.1.0",
-    "pg": "^8.13.0",
+    "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "typeorm": "^1.1.4"
   },
   "devDependencies": {
     "@nestjs/cli": "^10.4.5",
@@ -37,6 +50,7 @@
     "jest": "^30.5.2",
     "supertest": "^7.3.2",
     "ts-jest": "^29.4.15",
+    "ts-node": "^10.9.2",
     "typescript": "^5.5.4"
   }
 }
