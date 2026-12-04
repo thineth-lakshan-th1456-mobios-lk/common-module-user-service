@@ -69,16 +69,36 @@ export interface UserRecord {
   created_at: string;
 }
 
-export interface UserProfileDto {
-  id: string;
-  name: string;
-  email: string;
-  credentialId: string;
-  phone: string | null;
-  profileCompleted: boolean;
-  profileCompletedAt: string | null;
-  createdAt: string;
+interface SearchRow {
+  id?: string;
+  name?: string;
+  email?: string;
+  status?: string;
+  created_at?: Date | string;
+  updated_at?: Date | string;
 }
+
+const SORT_COLUMN_MAP: Record<SortField, string> = {
+  id: 'u.id',
+  name: 'u.name',
+  createdAt: 'u.created_at',
+  status: 'u.status',
+};
+
+const SELECT_COLUMN_MAP: Record<ResponseField, string> = {
+  id: 'u.id',
+  name: 'u.name',
+  email: 'u.email',
+  status: 'u.status',
+  createdAt: 'u.created_at',
+  updatedAt: 'u.updated_at',
+};
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+const SOCIAL_OAUTH_PROVIDERS = ['google', 'apple', 'facebook'] as const;
 
 @Injectable()
 export class UsersService implements OnModuleInit {
@@ -411,12 +431,6 @@ export class UsersService implements OnModuleInit {
   async findAll(): Promise<UserRecord[]> {
     const res = await this.db.query<UserRecord>(
       'SELECT id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at FROM users ORDER BY created_at DESC',
-    );
-
-    const dataPromise = this.db.query<SearchRow>(
-      dataSql,
-      dataParams,
-      this.queryTimeoutMs,
     );
 
     if (query.totalMode === 'none') {

@@ -4,20 +4,12 @@ import {
   JwtAuthGuard,
 } from '../auth/jwt/jwt-auth.guard';
 import { RegisterUserDto } from './dto/register-user.dto';
-import {
-  CreateOAuthUserPayload,
-  CreateOAuthUserResult,
-  DeleteOAuthUserPayload,
-  DeleteOAuthUserResult,
-  UsersService,
-} from './users.service';
+import { UsersService } from './users.service';
 
 @ApiTags('Users (Legacy / Internal)')
 @Controller('users')
 export class UsersController {
-  private readonly logger = new Logger(UsersController.name);
-
-  constructor(private readonly usersService: UsersService) { }
+  constructor(private readonly usersService: UsersService) {}
 
   /**
    * Registers a new user and delegates credential creation to auth-service via RabbitMQ.
