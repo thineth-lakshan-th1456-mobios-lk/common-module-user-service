@@ -1,10 +1,12 @@
 import {
+  BadRequestException,
   ConflictException,
   HttpStatus,
   Inject,
   Injectable,
   InternalServerErrorException,
   Logger,
+  NotFoundException,
   OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -27,11 +29,43 @@ interface CreateCredentialsResponse {
   email?: string;
 }
 
+export interface CreateOAuthUserPayload {
+  userId: string;
+  credentialId: string;
+  email: string;
+  name?: string;
+  provider?: string;
+  idempotencyKey?: string;
+}
+
+export interface CreateOAuthUserResult {
+  success: boolean;
+  message: string;
+  user?: UserProfileDto;
+  idempotentReplay?: boolean;
+}
+
+export interface DeleteOAuthUserPayload {
+  userId?: string;
+  credentialId?: string;
+  idempotencyKey?: string;
+}
+
+export interface DeleteOAuthUserResult {
+  success: boolean;
+  message: string;
+  deletedCount: number;
+  idempotentReplay?: boolean;
+}
+
 export interface UserRecord {
   id: string;
   name: string;
   email: string;
   credential_id: string;
+  phone: string | null;
+  profile_completed: boolean;
+  profile_completed_at: string | null;
   created_at: string;
 }
 
@@ -151,9 +185,9 @@ export class UsersService implements OnModuleInit {
         }
 
         const inserted = await client.query<UserRecord>(
-          `INSERT INTO users (id, name, email, credential_id)
-           VALUES ($1, $2, $3, $4)
-           RETURNING id, name, email, credential_id, created_at`,
+          `INSERT INTO users (id, name, email, credential_id, profile_completed, profile_completed_at)
+           VALUES ($1, $2, $3, $4, TRUE, NOW())
+           RETURNING id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at`,
           [userId, dto.name.trim(), normalizedEmail, authResponse.credentialId],
         );
 
@@ -165,13 +199,7 @@ export class UsersService implements OnModuleInit {
       return {
         success: true,
         message: 'User registered and credentials created successfully',
-        user: {
-          id: savedUser.id,
-          name: savedUser.name,
-          email: savedUser.email,
-          credentialId: savedUser.credential_id,
-          createdAt: savedUser.created_at,
-        },
+        user: this.toProfileDto(savedUser),
       };
     } catch (localError) {
       this.logger.error(
@@ -205,40 +233,204 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
-   * Executes paginated, filtered, and sorted user search with parameterized SQL.
+   * Idempotently provisions a skeleton user record from OAuth registration with `profile_completed = FALSE`.
    */
-  async searchUsers(
-    query: ParsedSearchQuery,
-    body: ParsedSearchBody,
-    correlationId: string,
-  ) {
-    const { whereSql, params } = this.buildWhereClause(body);
-    const selectCols = body.fields
-      .map((field) => SELECT_COLUMN_MAP[field])
-      .join(', ');
-    const orderBySql = query.sort
-      .map((s) => `${SORT_COLUMN_MAP[s.field]} ${s.direction}`)
-      .join(', ');
+  async createOAuthUser(
+    payload: CreateOAuthUserPayload,
+  ): Promise<CreateOAuthUserResult> {
+    const normalizedEmail = payload?.email?.trim().toLowerCase();
+    const userId = payload?.userId?.trim();
+    const credentialId = payload?.credentialId?.trim();
 
-    const offset = (query.page - 1) * query.count;
-    const dataParams = [...params, query.count, offset];
-    const limitIdx = params.length + 1;
-    const offsetIdx = params.length + 2;
+    if (!userId || !credentialId || !normalizedEmail) {
+      return {
+        success: false,
+        message: 'userId, credentialId, and email are required',
+      };
+    }
 
-    const dataSql = `SELECT ${selectCols}
-      FROM users u
-      ${whereSql}
-      ORDER BY ${orderBySql}
-      LIMIT $${limitIdx} OFFSET $${offsetIdx}`;
+    const displayName =
+      payload.name?.trim() || normalizedEmail.split('@')[0] || 'User';
+    const idempotencyKey =
+      payload.idempotencyKey || `oauth-create:${userId}`;
 
-    this.logger.log(
-      `[correlationId=${correlationId}] Searching users page=${query.page} count=${query.count} totalMode=${query.totalMode}`,
+    return this.db.withTransaction(async (client) => {
+      const cached = await client.query<{ response: CreateOAuthUserResult }>(
+        'SELECT response FROM processed_messages WHERE idempotency_key = $1',
+        [idempotencyKey],
+      );
+
+      if (cached.rows.length > 0) {
+        return { ...cached.rows[0].response, idempotentReplay: true };
+      }
+
+      const existing = await client.query<{ id: string }>(
+        'SELECT id FROM users WHERE email = $1 OR id = $2 LIMIT 1',
+        [normalizedEmail, userId],
+      );
+
+      let result: CreateOAuthUserResult;
+      if (existing.rows.length > 0) {
+        result = {
+          success: false,
+          message: `User already exists for ${normalizedEmail}`,
+        };
+      } else {
+        const inserted = await client.query<UserRecord>(
+          `INSERT INTO users (
+             id, name, email, credential_id, profile_completed, profile_completed_at
+           )
+           VALUES ($1, $2, $3, $4, FALSE, NULL)
+           RETURNING id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at`,
+          [userId, displayName, normalizedEmail, credentialId],
+        );
+
+        const user = this.toProfileDto(inserted.rows[0]);
+        result = {
+          success: true,
+          message: 'OAuth user created successfully',
+          user,
+        };
+      }
+
+      await client.query(
+        `INSERT INTO processed_messages (idempotency_key, action, response)
+         VALUES ($1, $2, $3::jsonb)`,
+        [idempotencyKey, 'create_oauth_user', JSON.stringify(result)],
+      );
+
+      return result;
+    });
+  }
+
+  /**
+   * Idempotent Saga compensation: deletes an OAuth-provisioned user if auth_service rolled back.
+   */
+  async deleteOAuthUser(
+    payload: DeleteOAuthUserPayload,
+  ): Promise<DeleteOAuthUserResult> {
+    const userId = payload?.userId?.trim();
+    const credentialId = payload?.credentialId?.trim();
+
+    if (!userId && !credentialId) {
+      throw new Error('delete_oauth_user requires userId or credentialId');
+    }
+
+    const idempotencyKey =
+      payload.idempotencyKey ||
+      `delete-oauth:${userId ?? credentialId ?? 'unknown'}`;
+
+    return this.db.withTransaction(async (client) => {
+      const cached = await client.query<{ response: DeleteOAuthUserResult }>(
+        'SELECT response FROM processed_messages WHERE idempotency_key = $1',
+        [idempotencyKey],
+      );
+
+      if (cached.rows.length > 0) {
+        return { ...cached.rows[0].response, idempotentReplay: true };
+      }
+
+      const res = userId
+        ? await client.query('DELETE FROM users WHERE id = $1', [userId])
+        : await client.query('DELETE FROM users WHERE credential_id = $1', [
+            credentialId,
+          ]);
+      const deletedCount = res.rowCount ?? 0;
+
+      const result: DeleteOAuthUserResult = {
+        success: true,
+        message:
+          deletedCount > 0
+            ? `Rolled back OAuth user ${userId ?? credentialId}`
+            : `No OAuth user present to roll back for ${userId ?? credentialId}`,
+        deletedCount,
+      };
+
+      await client.query(
+        `INSERT INTO processed_messages (idempotency_key, action, response)
+         VALUES ($1, $2, $3::jsonb)`,
+        [idempotencyKey, 'delete_oauth_user', JSON.stringify(result)],
+      );
+
+      return result;
+    });
+  }
+
+  /**
+   * Retrieves the authenticated user's profile and completion status from PostgreSQL.
+   */
+  async getProfile(userId: string): Promise<UserProfileDto> {
+    const res = await this.db.query<UserRecord>(
+      `SELECT id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at
+       FROM users
+       WHERE id = $1
+       LIMIT 1`,
+      [userId],
     );
 
-    const dataPromise = this.db.query<SearchRow>(
-      dataSql,
-      dataParams,
-      this.queryTimeoutMs,
+    if (res.rows.length === 0) {
+      throw new NotFoundException('User profile not found');
+    }
+
+    return this.toProfileDto(res.rows[0]);
+  }
+
+  /**
+   * Completes an OAuth-registered user's profile and marks `profile_completed = TRUE`.
+   */
+  async completeProfile(
+    userId: string,
+    dto: CompleteProfileDto,
+  ): Promise<UserProfileDto> {
+    const trimmedName = dto?.name?.trim();
+    if (!trimmedName) {
+      throw new BadRequestException('name must not be empty');
+    }
+
+    const normalizedPhone = dto?.phone !== undefined ? dto.phone.trim() || null : undefined;
+
+    const res = await this.db.query<UserRecord>(
+      `UPDATE users
+       SET name = $2,
+           phone = COALESCE($3, phone),
+           profile_completed = TRUE,
+           profile_completed_at = COALESCE(profile_completed_at, NOW())
+       WHERE id = $1
+       RETURNING id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at`,
+      [userId, trimmedName, normalizedPhone ?? null],
+    );
+
+    if (res.rows.length === 0) {
+      throw new NotFoundException('User profile not found');
+    }
+
+    return this.toProfileDto(res.rows[0]);
+  }
+
+  private toProfileDto(row: UserRecord): UserProfileDto {
+    return {
+      id: row.id,
+      name: row.name,
+      email: row.email,
+      credentialId: row.credential_id,
+      phone: row.phone ?? null,
+      profileCompleted: row.profile_completed,
+      profileCompletedAt: row.profile_completed_at
+        ? new Date(row.profile_completed_at).toISOString()
+        : null,
+      createdAt:
+        typeof row.created_at === 'string'
+          ? row.created_at
+          : new Date(row.created_at).toISOString(),
+    };
+  }
+
+  /**
+   * Lists all registered users from PostgreSQL.
+   */
+  async findAll(): Promise<UserRecord[]> {
+    const res = await this.db.query<UserRecord>(
+      'SELECT id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at FROM users ORDER BY created_at DESC',
     );
 
     if (query.totalMode === 'none') {

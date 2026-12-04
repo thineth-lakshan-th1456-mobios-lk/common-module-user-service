@@ -66,24 +66,8 @@ async function bootstrap() {
     },
   });
 
-  if (process.env.NODE_ENV !== 'production') {
-    const config = new DocumentBuilder()
-      .setTitle('MOBIOS User Service API')
-      .setDescription(
-        'User profile management, account lifecycle Sagas, and paginated search API',
-      )
-      .setVersion('1.0.0')
-      .addBearerAuth()
-      .build();
-
-    const document = SwaggerModule.createDocument(app, config);
-    SwaggerModule.setup('docs', app, document, {
-      jsonDocumentUrl: 'docs-json',
-    });
-  }
-
   await app.startAllMicroservices();
-  const port = Number(process.env.PORT || 3000);
+  const port = Number(process.env.PORT) || 3000;
   await app.listen(port);
   logger.log(
     `User service listening on HTTP port ${port} and RabbitMQ queue "${USER_QUEUE_NAME}"`,

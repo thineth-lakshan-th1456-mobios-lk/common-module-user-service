@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  HttpException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -16,7 +17,8 @@ export class JwtAuthGuard implements CanActivate {
   constructor(private readonly jwtAuthService: JwtAuthService) {}
 
   /**
-   * Extracts and validates the Bearer JWT from the Authorization header.
+   * Extracts and validates the Bearer JWT from the Authorization header,
+   * rejecting expired, invalid, or revoked-session tokens with 401.
    */
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
@@ -35,7 +37,10 @@ export class JwtAuthGuard implements CanActivate {
     try {
       request.user = await this.jwtAuthService.verifyToken(token);
       return true;
-    } catch {
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
       throw new UnauthorizedException();
     }
   }
