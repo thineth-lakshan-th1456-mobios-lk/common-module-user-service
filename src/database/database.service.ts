@@ -20,6 +20,25 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         name TEXT NOT NULL,
         email TEXT UNIQUE NOT NULL,
         credential_id UUID NOT NULL,
+        phone TEXT,
+        profile_completed BOOLEAN NOT NULL DEFAULT TRUE,
+        profile_completed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    await this.pool.query(`
+      ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS phone TEXT,
+        ADD COLUMN IF NOT EXISTS profile_completed BOOLEAN NOT NULL DEFAULT TRUE,
+        ADD COLUMN IF NOT EXISTS profile_completed_at TIMESTAMPTZ;
+    `);
+
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS processed_messages (
+        idempotency_key TEXT PRIMARY KEY,
+        action TEXT NOT NULL,
+        response JSONB NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `);

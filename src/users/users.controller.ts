@@ -1,13 +1,38 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Logger,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  Ctx,
+  EventPattern,
+  MessagePattern,
+  Payload,
+  RmqContext,
+} from '@nestjs/microservices';
 import {
   AuthenticatedRequest,
   JwtAuthGuard,
 } from '../auth/jwt/jwt-auth.guard';
+import { CompleteProfileDto } from './dto/complete-profile.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
-import { UsersService } from './users.service';
+import {
+  CreateOAuthUserPayload,
+  CreateOAuthUserResult,
+  DeleteOAuthUserPayload,
+  DeleteOAuthUserResult,
+  UsersService,
+} from './users.service';
 
 @Controller('users')
 export class UsersController {
+  private readonly logger = new Logger(UsersController.name);
+
   constructor(private readonly usersService: UsersService) {}
 
   /**
@@ -19,12 +44,76 @@ export class UsersController {
   }
 
   /**
-   * Returns the authenticated user's JWT claims.
+   * Returns the authenticated user's persisted profile and `profileCompleted` status.
    */
   @UseGuards(JwtAuthGuard)
   @Get('me')
   me(@Req() req: AuthenticatedRequest) {
-    return req.user;
+    return this.usersService.getProfile(req.user!.sub);
+  }
+
+  /**
+   * Completes the authenticated user's profile after OAuth onboarding.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Patch('me/complete-profile')
+  completeProfile(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: CompleteProfileDto,
+  ) {
+    return this.usersService.completeProfile(req.user!.sub, dto);
+  }
+
+  /**
+   * Handles RabbitMQ RPC requests from auth-service to provision an OAuth user profile.
+   */
+  @MessagePattern('create_oauth_user')
+  async handleCreateOAuthUser(
+    @Payload() data: CreateOAuthUserPayload,
+    @Ctx() context: RmqContext,
+  ): Promise<CreateOAuthUserResult> {
+    const channel = context.getChannelRef();
+    const originalMsg = context.getMessage();
+
+    try {
+      const result = await this.usersService.createOAuthUser(data);
+      channel.ack(originalMsg);
+      return result;
+    } catch (error) {
+      this.logger.error(
+        `Error in "create_oauth_user", routing to DLQ: ${(error as Error).message}`,
+      );
+      channel.nack(originalMsg, false, false);
+      throw error;
+    }
+  }
+
+  /**
+   * Handles Saga compensation events from auth-service (`auth_outbox`) when OAuth user creation must roll back.
+   */
+  @EventPattern('delete_oauth_user')
+  async handleDeleteOAuthUser(
+    @Payload() data: DeleteOAuthUserPayload,
+    @Ctx() context: RmqContext,
+  ): Promise<DeleteOAuthUserResult> {
+    const channel = context.getChannelRef();
+    const originalMsg = context.getMessage();
+
+    try {
+      const result = await this.usersService.deleteOAuthUser(data);
+      channel.ack(originalMsg);
+      return result;
+    } catch (error) {
+      this.logger.error(
+        `Error in "delete_oauth_user", routing to DLQ: ${(error as Error).message}`,
+      );
+      channel.nack(originalMsg, false, false);
+      return {
+        success: false,
+        message: (error as Error).message,
+        deletedCount: 0,
+      };
+    }
   }
 
   /**
