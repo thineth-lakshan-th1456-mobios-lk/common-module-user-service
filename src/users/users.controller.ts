@@ -1,3 +1,5 @@
+import { Body, Controller, Get, Post } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
 import {
   Body,
   Controller,
@@ -29,6 +31,7 @@ import {
   UsersService,
 } from './users.service';
 
+@ApiTags('Users (Legacy / Internal)')
 @Controller('users')
 export class UsersController {
   private readonly logger = new Logger(UsersController.name);

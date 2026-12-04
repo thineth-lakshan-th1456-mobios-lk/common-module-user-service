@@ -1,16 +1,15 @@
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as amqp from 'amqplib';
 import { AppModule } from './app.module';
 
+const USER_QUEUE_NAME = process.env.USER_RMQ_QUEUE || 'user_queue';
+const USER_RETRY_QUEUE_NAME = 'user_retry_queue';
 const USER_DLX_NAME = 'user_dlx';
 const USER_DLQ_NAME = 'user_dlq';
-const USER_QUEUE_NAME = 'user_queue';
 
-/**
- * Ensures the Dead Letter Exchange and Dead Letter Queue exist before NestJS binds `user_queue`.
- */
 async function setupUserDeadLetterTopology(rabbitUrl: string, logger: Logger) {
   const connection = await amqp.connect(rabbitUrl);
   try {
@@ -18,9 +17,16 @@ async function setupUserDeadLetterTopology(rabbitUrl: string, logger: Logger) {
     await channel.assertExchange(USER_DLX_NAME, 'direct', { durable: true });
     await channel.assertQueue(USER_DLQ_NAME, { durable: true });
     await channel.bindQueue(USER_DLQ_NAME, USER_DLX_NAME, USER_DLQ_NAME);
+    await channel.assertQueue(USER_RETRY_QUEUE_NAME, {
+      durable: true,
+      arguments: {
+        'x-dead-letter-exchange': '',
+        'x-dead-letter-routing-key': USER_QUEUE_NAME,
+      },
+    });
     await channel.close();
     logger.log(
-      `Dead-letter topology ready (${USER_DLX_NAME} -> ${USER_DLQ_NAME})`,
+      `User dead-letter & retry topology ready (${USER_DLX_NAME} -> ${USER_DLQ_NAME}, ${USER_RETRY_QUEUE_NAME} -> ${USER_QUEUE_NAME})`,
     );
   } finally {
     await connection.close();
