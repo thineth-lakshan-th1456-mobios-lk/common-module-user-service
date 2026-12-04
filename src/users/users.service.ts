@@ -38,6 +38,17 @@ export interface CreateOAuthUserPayload {
   idempotencyKey?: string;
 }
 
+export interface UserProfileDto {
+  id: string;
+  name: string;
+  email: string;
+  credentialId: string;
+  phone: string | null;
+  profileCompleted: boolean;
+  profileCompletedAt: string | null;
+  createdAt: string;
+}
+
 export interface CreateOAuthUserResult {
   success: boolean;
   message: string;
@@ -375,38 +386,6 @@ export class UsersService implements OnModuleInit {
     return this.toProfileDto(res.rows[0]);
   }
 
-  /**
-   * Completes an OAuth-registered user's profile and marks `profile_completed = TRUE`.
-   */
-  async completeProfile(
-    userId: string,
-    dto: CompleteProfileDto,
-  ): Promise<UserProfileDto> {
-    const trimmedName = dto?.name?.trim();
-    if (!trimmedName) {
-      throw new BadRequestException('name must not be empty');
-    }
-
-    const normalizedPhone = dto?.phone !== undefined ? dto.phone.trim() || null : undefined;
-
-    const res = await this.db.query<UserRecord>(
-      `UPDATE users
-       SET name = $2,
-           phone = COALESCE($3, phone),
-           profile_completed = TRUE,
-           profile_completed_at = COALESCE(profile_completed_at, NOW())
-       WHERE id = $1
-       RETURNING id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at`,
-      [userId, trimmedName, normalizedPhone ?? null],
-    );
-
-    if (res.rows.length === 0) {
-      throw new NotFoundException('User profile not found');
-    }
-
-    return this.toProfileDto(res.rows[0]);
-  }
-
   private toProfileDto(row: UserRecord): UserProfileDto {
     return {
       id: row.id,
@@ -426,11 +405,40 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
-   * Lists all registered users from PostgreSQL.
+   * Executes paginated, filtered, and sorted user search with parameterized SQL.
    */
-  async findAll(): Promise<UserRecord[]> {
-    const res = await this.db.query<UserRecord>(
-      'SELECT id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at FROM users ORDER BY created_at DESC',
+  async searchUsers(
+    query: ParsedSearchQuery,
+    body: ParsedSearchBody,
+    correlationId: string,
+  ) {
+    const { whereSql, params } = this.buildWhereClause(body);
+    const selectCols = body.fields
+      .map((field) => SELECT_COLUMN_MAP[field])
+      .join(', ');
+    const orderBySql = query.sort
+      .map((s) => `${SORT_COLUMN_MAP[s.field]} ${s.direction}`)
+      .join(', ');
+
+    const offset = (query.page - 1) * query.count;
+    const dataParams = [...params, query.count, offset];
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
+
+    const dataSql = `SELECT ${selectCols}
+      FROM users u
+      ${whereSql}
+      ORDER BY ${orderBySql}
+      LIMIT $${limitIdx} OFFSET $${offsetIdx}`;
+
+    this.logger.log(
+      `[correlationId=${correlationId}] Searching users page=${query.page} count=${query.count} totalMode=${query.totalMode}`,
+    );
+
+    const dataPromise = this.db.query<SearchRow>(
+      dataSql,
+      dataParams,
+      this.queryTimeoutMs,
     );
 
     if (query.totalMode === 'none') {
