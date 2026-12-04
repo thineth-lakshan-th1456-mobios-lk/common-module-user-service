@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { AuthClientModule } from '../auth/auth-client.module';
+import { JwtAuthModule } from '../auth/jwt/jwt.module';
 import { DatabaseService } from '../database/database.service';
 import { AccountPolicyConfig } from './config/account-policy.config';
 import { OutboxService } from './outbox.service';
@@ -41,7 +42,6 @@ import { UsersService } from './users.service';
     UsersController,
     UsersProfileController,
     UsersSearchController,
-    UsersProfileController,
     UsersLifecycleController,
     UsersSagaController,
   ],

@@ -109,7 +109,7 @@ export class UsersService implements OnModuleInit {
   constructor(
     @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
     private readonly db: DatabaseService,
-  ) {}
+  ) { }
 
   async onModuleInit() {
     try {
@@ -333,8 +333,8 @@ export class UsersService implements OnModuleInit {
       const res = userId
         ? await client.query('DELETE FROM users WHERE id = $1', [userId])
         : await client.query('DELETE FROM users WHERE credential_id = $1', [
-            credentialId,
-          ]);
+          credentialId,
+        ]);
       const deletedCount = res.rowCount ?? 0;
 
       const result: DeleteOAuthUserResult = {
