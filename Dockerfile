@@ -6,7 +6,7 @@ COPY package*.json ./
 RUN npm install
 
 COPY . .
-RUN npm run build
+RUN rm -rf dist *.tsbuildinfo && npm run build
 
 FROM node:20-alpine
 
@@ -19,4 +19,4 @@ COPY --from=builder /app/dist ./dist
 
 EXPOSE 3000
 
-CMD ["npm", "run", "start:prod"]
+CMD ["sh", "-c", "node dist/database/run-migrations.js && exec node dist/main"]
