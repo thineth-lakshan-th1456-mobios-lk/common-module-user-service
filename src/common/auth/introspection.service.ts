@@ -26,7 +26,7 @@ export class IntrospectionService {
     ).replace(/\/+$/, '');
     this.introspectionUrl =
       process.env.AUTH_INTROSPECTION_URL?.trim() ||
-      `${authBaseUrl}/auth/tokens/introspect`;
+      `${authBaseUrl}/v1/auth/tokens/introspect`;
     this.consumeReactivationUrl = `${authBaseUrl}/auth/reactivation-token/consume`;
     this.timeoutMs = Number(process.env.INTROSPECTION_TIMEOUT_MS) || 3_000;
   }

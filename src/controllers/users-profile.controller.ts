@@ -24,6 +24,7 @@ import {
   AuthenticatedRequest,
   JwtAuthGuard,
 } from '../common/guards/jwt-auth.guard';
+import { ResponseMessage } from '../common/decorators/response-message.decorator';
 import { ApiExceptionFilter } from '../common/filters/api-exception.filter';
 import {
   CompleteProfileDto,
@@ -32,7 +33,7 @@ import {
 import { UsersService } from '../services/users.service';
 
 @ApiTags('User Profile')
-@Controller('api/v1/users')
+@Controller('v1/users')
 @UseFilters(ApiExceptionFilter)
 export class UsersProfileController {
   constructor(private readonly usersService: UsersService) {}
@@ -51,6 +52,7 @@ export class UsersProfileController {
   @Post('profile/complete')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
+  @ResponseMessage('Profile completed successfully')
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Complete authenticated user profile',

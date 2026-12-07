@@ -33,7 +33,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     if (exception instanceof ApiErrorException) {
       const status = exception.getStatus();
       res.status(status).json({
-        success: false,
+        status: 'failed',
         message: exception.message,
         error: {
           code: exception.code,
@@ -60,7 +60,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       const details = this.resolveDetails(body);
 
       res.status(status).json({
-        success: false,
+        status: 'failed',
         message,
         error: {
           code,
@@ -78,7 +78,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     );
 
     res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-      success: false,
+      status: 'failed',
       message: 'An unexpected internal error occurred.',
       error: {
         code: 'INTERNAL_SERVER_ERROR',

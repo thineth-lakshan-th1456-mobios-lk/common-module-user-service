@@ -22,6 +22,7 @@ import {
 import { randomUUID } from 'crypto';
 import type { Response } from 'express';
 import { RequirePermissions } from '../common/decorators/require-permissions.decorator';
+import { ResponseMessage } from '../common/decorators/response-message.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
 import { ApiExceptionFilter } from '../common/filters/api-exception.filter';
@@ -53,6 +54,7 @@ export class UsersSearchController {
   @Post('search')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions('user.read')
+  @ResponseMessage('Users retrieved successfully')
   @ApiOperation({
     summary: 'Search and paginate user profiles',
     description:

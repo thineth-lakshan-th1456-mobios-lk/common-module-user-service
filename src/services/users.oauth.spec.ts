@@ -221,9 +221,9 @@ describe('UsersService OAuth & Profile Completion', () => {
     expect(users.size).toBe(0);
   });
 
-  it('requires valid JWT on POST /api/v1/users/profile/complete', async () => {
+  it('requires valid JWT on POST /v1/users/profile/complete', async () => {
     await request(app.getHttpServer())
-      .post('/api/v1/users/profile/complete')
+      .post('/v1/users/profile/complete')
       .send({
         gender: 'female',
         dob: '1998-05-10',
@@ -245,7 +245,7 @@ describe('UsersService OAuth & Profile Completion', () => {
 
     // User doesn't exist in mock DB -> passes JwtAuthGuard + ValidationPipe and returns 404
     await request(app.getHttpServer())
-      .post('/api/v1/users/profile/complete')
+      .post('/v1/users/profile/complete')
       .set('Authorization', `Bearer ${token}`)
       .send({
         gender: 'female',

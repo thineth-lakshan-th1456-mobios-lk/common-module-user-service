@@ -1,12 +1,13 @@
 import 'dotenv/config';
 import { Logger, ValidationPipe } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { NestFactory, Reflector } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { ApiExceptionFilter } from './common/filters/api-exception.filter';
+import { ResponseEnvelopeInterceptor } from './common/interceptors/response-envelope.interceptor';
 import { setupDeadLetterTopology } from './messaging/rabbitmq.topology';
 
 const USER_QUEUE_NAME = process.env.USER_RMQ_QUEUE || 'user_queue';
@@ -49,6 +50,9 @@ async function bootstrap() {
     }),
   );
   app.useGlobalFilters(new ApiExceptionFilter());
+  app.useGlobalInterceptors(
+    new ResponseEnvelopeInterceptor(app.get(Reflector)),
+  );
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('User Service API')

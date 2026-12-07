@@ -8,6 +8,7 @@ import { DatabaseService } from './database/database.service';
 import { AccountPolicyConfig } from './config/account-policy.config';
 import { OutboxService } from './messaging/outbox/outbox.service';
 import { SagaTimeoutSweeper } from './messaging/saga/saga-timeout.sweeper';
+import { HealthController } from './controllers/health.controller';
 import { UsersLifecycleController } from './controllers/users-lifecycle.controller';
 import { UsersLifecycleService } from './services/users-lifecycle.service';
 import { UsersProfileController } from './controllers/users-profile.controller';
@@ -43,6 +44,7 @@ import { UsersService } from './services/users.service';
     ]),
   ],
   controllers: [
+    HealthController,
     UsersController,
     UsersProfileController,
     UsersSearchController,

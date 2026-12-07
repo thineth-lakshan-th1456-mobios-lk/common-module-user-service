@@ -90,10 +90,14 @@ common-module-user-service/
 
 ---
 
-## 🚨 Error Handling & Responses (MANDATORY)
+## 🚨 Error Handling & Responses (MANDATORY — MOBIOS-API-003)
 
-- Throw `ApiErrorException(status, code, message, details)` (`src/common/errors/api-error.exception.ts`) or standard NestJS `HttpException` subclasses.
-- Global `ApiExceptionFilter` (`src/common/filters/api-exception.filter.ts`) formats all HTTP errors uniformly and sets `X-Correlation-ID`.
+- **URL Versioning**: All API routes MUST be prefixed with `/v1/...` (e.g. `@Controller('v1/users')`). Operational endpoints (`/health`, `/health/live`, `/health/ready`) remain unversioned.
+- **Automatic Response Wrapping**: Global `ResponseEnvelopeInterceptor` (`src/common/interceptors/response-envelope.interceptor.ts`) automatically wraps all HTTP controller return values into `{ "status": "success", "message": "...", "data": ..., "pagination"?: ..., "meta"?: ... }`.
+  - Use `@ResponseMessage('...')` on controller methods to customize `message`.
+  - Use `@SkipResponseEnvelope()` only on protocol endpoints that require raw payloads.
+- **Centralized Messages & Errors**: Define standard codes/messages in `src/common/constants/response-messages.ts` and throw errors with `throwApiError(RESPONSE_MESSAGES.X)` or `ApiErrorException(status, code, message, details)`.
+- Global `ApiExceptionFilter` (`src/common/filters/api-exception.filter.ts`) formats all HTTP errors as `{ "status": "failed", "message": "...", "error": { "code": "...", "details": [], "correlationId": "..." } }` and sets `X-Correlation-ID`.
 
 ---
 

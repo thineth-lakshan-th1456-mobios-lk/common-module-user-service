@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Post } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ResponseMessage } from '../common/decorators/response-message.decorator';
 import { RegisterUserDto } from '../dto/register-user.dto';
 import { UsersService } from '../services/users.service';
 
-@ApiTags('Users (Legacy / Internal)')
-@Controller('users')
+@ApiTags('Users')
+@Controller('v1/users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
@@ -12,15 +13,10 @@ export class UsersController {
    * Registers a new user and delegates credential creation to auth-service via RabbitMQ.
    */
   @Post('register')
-  register(@Body() registerUserDto: RegisterUserDto) {
-    return this.usersService.register(registerUserDto);
-  }
-
-  /**
-   * Simple health check endpoint.
-   */
-  @Get('health')
-  health() {
-    return { status: 'ok', service: 'user-service' };
+  @ResponseMessage('User registered and credentials created successfully')
+  @ApiOperation({ summary: 'Register a new user account' })
+  async register(@Body() registerUserDto: RegisterUserDto) {
+    const result = await this.usersService.register(registerUserDto);
+    return result.user;
   }
 }
