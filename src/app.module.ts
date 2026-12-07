@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { buildUserDatabaseOptions } from './database/database.config';
-import { UsersModule } from './users/users.module';
+import { buildUserDatabaseOptions } from './config/database.config';
+import { UsersModule } from './users.module';
 
 @Module({
   imports: [

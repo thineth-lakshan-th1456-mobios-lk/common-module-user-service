@@ -40,10 +40,9 @@ async function applySqlMigrations(
     await qr.startTransaction();
     try {
       await qr.query(sql);
-      await qr.query(
-        'INSERT INTO sql_migrations (filename) VALUES ($1)',
-        [file],
-      );
+      await qr.query('INSERT INTO sql_migrations (filename) VALUES ($1)', [
+        file,
+      ]);
       await qr.commitTransaction();
       newlyApplied.push(file);
     } catch (error) {
@@ -68,14 +67,14 @@ async function main(): Promise<void> {
         `Applied user_db TypeORM migrations: ${executed.map((m) => m.name).join(', ')}`,
       );
     } else {
-      console.log('user_db TypeORM schema is up to date (0 pending migrations)');
+      console.log(
+        'user_db TypeORM schema is up to date (0 pending migrations)',
+      );
     }
 
     const sqlExecuted = await applySqlMigrations(qr);
     if (sqlExecuted.length > 0) {
-      console.log(
-        `Applied user_db SQL migrations: ${sqlExecuted.join(', ')}`,
-      );
+      console.log(`Applied user_db SQL migrations: ${sqlExecuted.join(', ')}`);
     }
   } finally {
     try {

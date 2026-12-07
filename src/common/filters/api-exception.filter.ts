@@ -8,7 +8,10 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import type { Request, Response } from 'express';
-import { ApiErrorDetail, ApiErrorException } from '../errors/api-error.exception';
+import {
+  ApiErrorDetail,
+  ApiErrorException,
+} from '../errors/api-error.exception';
 
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
@@ -92,7 +95,11 @@ export class ApiExceptionFilter implements ExceptionFilter {
     if (typeof body === 'object' && body !== null) {
       if (typeof body.code === 'string') return body.code;
       const nested = body.error as Record<string, unknown> | undefined;
-      if (nested && typeof nested === 'object' && typeof nested.code === 'string') {
+      if (
+        nested &&
+        typeof nested === 'object' &&
+        typeof nested.code === 'string'
+      ) {
         return nested.code;
       }
     }
@@ -135,11 +142,18 @@ export class ApiExceptionFilter implements ExceptionFilter {
   ): ApiErrorDetail[] {
     if (typeof body !== 'object' || body === null) return [];
     if (Array.isArray(body.details)) return body.details;
-    if (body.error && typeof body.error === 'object' && Array.isArray(body.error.details)) {
+    if (
+      body.error &&
+      typeof body.error === 'object' &&
+      Array.isArray(body.error.details)
+    ) {
       return body.error.details;
     }
     if (Array.isArray(body.message)) {
-      return body.message.map((msg) => ({ code: 'VALIDATION_ERROR', message: msg }));
+      return body.message.map((msg) => ({
+        code: 'VALIDATION_ERROR',
+        message: msg,
+      }));
     }
     return [];
   }

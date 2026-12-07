@@ -2,46 +2,44 @@ import 'dotenv/config';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import * as amqp from 'amqplib';
+import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
+import { ApiExceptionFilter } from './common/filters/api-exception.filter';
+import { setupDeadLetterTopology } from './messaging/rabbitmq.topology';
 
 const USER_QUEUE_NAME = process.env.USER_RMQ_QUEUE || 'user_queue';
 const USER_RETRY_QUEUE_NAME = 'user_retry_queue';
 const USER_DLX_NAME = 'user_dlx';
 const USER_DLQ_NAME = 'user_dlq';
 
-async function setupUserDeadLetterTopology(rabbitUrl: string, logger: Logger) {
-  const connection = await amqp.connect(rabbitUrl);
-  try {
-    const channel = await connection.createChannel();
-    await channel.assertExchange(USER_DLX_NAME, 'direct', { durable: true });
-    await channel.assertQueue(USER_DLQ_NAME, { durable: true });
-    await channel.bindQueue(USER_DLQ_NAME, USER_DLX_NAME, USER_DLQ_NAME);
-    await channel.assertQueue(USER_RETRY_QUEUE_NAME, {
-      durable: true,
-      arguments: {
-        'x-dead-letter-exchange': '',
-        'x-dead-letter-routing-key': USER_QUEUE_NAME,
-      },
-    });
-    await channel.close();
-    logger.log(
-      `User dead-letter & retry topology ready (${USER_DLX_NAME} -> ${USER_DLQ_NAME}, ${USER_RETRY_QUEUE_NAME} -> ${USER_QUEUE_NAME})`,
-    );
-  } finally {
-    await connection.close();
-  }
-}
-
 async function bootstrap() {
   const logger = new Logger('UserService');
   const rabbitUrl =
     process.env.RABBITMQ_URL || 'amqp://guest:guest@localhost:5672';
 
-  await setupUserDeadLetterTopology(rabbitUrl, logger);
+  await setupDeadLetterTopology(
+    {
+      rabbitUrl,
+      queueName: USER_QUEUE_NAME,
+      dlxName: USER_DLX_NAME,
+      dlqName: USER_DLQ_NAME,
+      retryQueueName: USER_RETRY_QUEUE_NAME,
+    },
+    logger,
+  );
 
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  app.set('trust proxy', 1);
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const correlationId = req.headers['x-correlation-id'];
+    if (typeof correlationId === 'string' && correlationId.trim().length > 0) {
+      res.setHeader('X-Correlation-ID', correlationId.trim());
+    }
+    next();
+  });
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -50,6 +48,16 @@ async function bootstrap() {
       transform: true,
     }),
   );
+  app.useGlobalFilters(new ApiExceptionFilter());
+
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('User Service API')
+    .setDescription('Event-driven user profile & lifecycle microservice')
+    .setVersion('1.0.0')
+    .addBearerAuth()
+    .build();
+  const swaggerDoc = SwaggerModule.createDocument(app, swaggerConfig);
+  SwaggerModule.setup('docs', app, swaggerDoc);
 
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.RMQ,

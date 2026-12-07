@@ -1,8 +1,0 @@
-services:
-  user_service:
-    image: user-service:latest
-    build:
-      context: .
-      dockerfile: Dockerfile
-    env_file:
-      - .env
