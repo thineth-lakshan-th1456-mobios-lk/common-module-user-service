@@ -2,9 +2,17 @@ import { Module } from '@nestjs/common';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtAuthModule } from '../auth/jwt/jwt.module';
-import { DatabaseService } from '../database/database.service';
 import { USER_ENTITIES } from '../entities';
+import { AuthClientModule } from '../auth/auth-client.module';
+import { DatabaseService } from '../database/database.service';
+import { AccountPolicyConfig } from './config/account-policy.config';
 import { OutboxService } from './outbox.service';
+import { SagaTimeoutSweeper } from './saga-timeout.sweeper';
+import { UsersLifecycleController } from './users-lifecycle.controller';
+import { UsersLifecycleService } from './users-lifecycle.service';
+import { UsersProfileController } from './users-profile.controller';
+import { UsersSagaController } from './users-saga.controller';
+import { UsersSearchController } from './users-search.controller';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 
@@ -12,6 +20,7 @@ import { UsersService } from './users.service';
   imports: [
     TypeOrmModule.forFeature(USER_ENTITIES),
     JwtAuthModule,
+    AuthClientModule,
     ClientsModule.register([
       {
         name: 'AUTH_SERVICE',
@@ -33,7 +42,21 @@ import { UsersService } from './users.service';
       },
     ]),
   ],
-  controllers: [UsersController],
-  providers: [UsersService, DatabaseService, OutboxService],
+  controllers: [
+    UsersController,
+    UsersProfileController,
+    UsersSearchController,
+    UsersLifecycleController,
+    UsersSagaController,
+  ],
+  providers: [
+    AccountPolicyConfig,
+    UsersService,
+    DatabaseService,
+    OutboxService,
+    UsersLifecycleService,
+    SagaTimeoutSweeper,
+  ],
+  exports: [AccountPolicyConfig],
 })
 export class UsersModule {}

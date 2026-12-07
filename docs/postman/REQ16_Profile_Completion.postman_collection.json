@@ -1,0 +1,748 @@
+{
+  "info": {
+    "name": "REQ-16 Profile Completion API",
+    "description": "Manual Postman test suite for REQ-16 (POST /api/v1/users/profile/complete) across user_service (:3000) and auth_service (:3001).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Health & Test Setup",
+      "item": [
+        {
+          "name": "User Service Health",
+          "request": {
+            "method": "GET",
+            "url": "{{userBaseUrl}}/users/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Service is ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Auth Service Health",
+          "request": {
+            "method": "GET",
+            "url": "{{authBaseUrl}}/auth/health"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Service is ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Register Local Test User",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Local Test User\",\n  \"email\": \"{{localEmail}}\",\n  \"password\": \"{{localPassword}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/users/register"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Registered (201)', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "if (body.user && body.user.id) { pm.environment.set('localUserId', body.user.id); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Local User (Sets localAccessToken)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{localEmail}}\",\n  \"password\": \"{{localPassword}}\"\n}"
+            },
+            "url": "{{authBaseUrl}}/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Login 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "if (body.accessToken) { pm.environment.set('localAccessToken', body.accessToken); }",
+                  "if (body.user && body.user.userId) { pm.environment.set('localUserId', body.user.userId); }"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "[Internal] Introspect Token (Verify provider & emailVerified)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-service-token", "value": "{{serviceToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{googleAccessToken}}\"\n}"
+            },
+            "url": "{{authBaseUrl}}/auth/tokens/introspect"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has active boolean', () => pm.expect(pm.response.json()).to.have.property('active'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout Token (Produces revokedAccessToken)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{revokedAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"reason\": \"postman_test_revocation\"\n}" },
+            "url": "{{authBaseUrl}}/auth/logout"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Revoked (200)', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Profile Completion Test Cases",
+      "item": [
+        {
+          "name": "TC-01 Valid Google OAuth Profile Completion (200)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"FEMALE\",\n  \"dob\": \"1996-08-24\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "const b = pm.response.json();",
+                  "pm.test('profile_completed is true', () => pm.expect(b.data.profile_completed).to.eql(true));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-02 Local User Rejected (403 OAUTH_PROVIDER_NOT_ELIGIBLE)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{localAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"MALE\",\n  \"dob\": \"1995-05-15\",\n  \"email\": \"{{localEmail}}\",\n  \"mobile_number\": \"+94771110001\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Code is OAUTH_PROVIDER_NOT_ELIGIBLE', () => pm.expect(pm.response.json().error.code).to.eql('OAUTH_PROVIDER_NOT_ELIGIBLE'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-03 Missing Authorization Header (401)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"MALE\",\n  \"dob\": \"1995-05-15\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Code is AUTH_TOKEN_MISSING', () => pm.expect(pm.response.json().error.code).to.eql('AUTH_TOKEN_MISSING'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-04a Invalid Access Token (401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer invalid.jwt.token" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"MALE\",\n  \"dob\": \"1995-05-15\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Code is AUTH_TOKEN_INVALID', () => pm.expect(pm.response.json().error.code).to.eql('AUTH_TOKEN_INVALID'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-04b Expired Access Token (401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{expiredAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"MALE\",\n  \"dob\": \"1995-05-15\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Code is AUTH_TOKEN_EXPIRED', () => pm.expect(pm.response.json().error.code).to.eql('AUTH_TOKEN_EXPIRED'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-05 Revoked Access Token (401)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{revokedAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"MALE\",\n  \"dob\": \"1995-05-15\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Code is AUTH_TOKEN_REVOKED', () => pm.expect(pm.response.json().error.code).to.eql('AUTH_TOKEN_REVOKED'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-06 Unverified OAuth Email (403 EMAIL_NOT_VERIFIED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"MALE\",\n  \"dob\": \"1995-05-15\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Code is EMAIL_NOT_VERIFIED', () => pm.expect(pm.response.json().error.code).to.eql('EMAIL_NOT_VERIFIED'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-07 Different Email From Trusted Account Email (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"FEMALE\",\n  \"dob\": \"1996-08-24\",\n  \"email\": \"different.unverified@example.test\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Code is EMAIL_CHANGE_VERIFICATION_REQUIRED', () => pm.expect(pm.response.json().error.code).to.eql('EMAIL_CHANGE_VERIFICATION_REQUIRED'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-08 Duplicate Email Belonging To Another Account (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{secondGoogleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"MALE\",\n  \"dob\": \"1994-01-20\",\n  \"email\": \"{{localEmail}}\",\n  \"mobile_number\": \"{{secondMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Code is EMAIL_ALREADY_EXISTS', () => pm.expect(pm.response.json().error.code).to.eql('EMAIL_ALREADY_EXISTS'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-09 Duplicate Mobile Number (409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{secondGoogleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"MALE\",\n  \"dob\": \"1994-01-20\",\n  \"email\": \"{{secondGoogleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Code is MOBILE_NUMBER_ALREADY_EXISTS', () => pm.expect(pm.response.json().error.code).to.eql('MOBILE_NUMBER_ALREADY_EXISTS'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-10 Invalid Gender (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"INVALID_VALUE\",\n  \"dob\": \"1996-08-24\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-11 Invalid Calendar DOB (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"FEMALE\",\n  \"dob\": \"2000-02-30\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-12 Future DOB (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"FEMALE\",\n  \"dob\": \"2999-01-01\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-13 Invalid Email Format (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"FEMALE\",\n  \"dob\": \"1996-08-24\",\n  \"email\": \"not-an-email\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-14 Invalid Mobile Number Format (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"FEMALE\",\n  \"dob\": \"1996-08-24\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"0771234567\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-15a Client Spoofs provider Field (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{localAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"google\",\n  \"gender\": \"MALE\",\n  \"dob\": \"1995-05-15\",\n  \"email\": \"{{localEmail}}\",\n  \"mobile_number\": \"+94771110002\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-15b Client Spoofs email_verified Field (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email_verified\": true,\n  \"gender\": \"FEMALE\",\n  \"dob\": \"1996-08-24\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-16 Client Sends Another userId in Body (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{localUserId}}\",\n  \"gender\": \"FEMALE\",\n  \"dob\": \"1996-08-24\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Code is VALIDATION_ERROR', () => pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-17 Repeat Profile Completion (409 PROFILE_ALREADY_COMPLETED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"FEMALE\",\n  \"dob\": \"1996-08-24\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Code is PROFILE_ALREADY_COMPLETED', () => pm.expect(pm.response.json().error.code).to.eql('PROFILE_ALREADY_COMPLETED'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Account Lifecycle & Destructive Tests (Run Separately)",
+      "item": [
+        {
+          "name": "Deactivate Google User (202)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"reasonCode\": \"USER_REQUESTED\"\n}" },
+            "url": "{{userBaseUrl}}/v1/users/{{googleUserId}}/deactivate"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Status is PENDING_DEACTIVATION', () => pm.expect(pm.response.json().data.status).to.eql('PENDING_DEACTIVATION'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "TC-18 Complete Profile While Not ACTIVE (401 / 409)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{googleAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"gender\": \"FEMALE\",\n  \"dob\": \"1996-08-24\",\n  \"email\": \"{{googleEmail}}\",\n  \"mobile_number\": \"{{testMobileNumber}}\"\n}"
+            },
+            "url": "{{userBaseUrl}}/api/v1/users/profile/complete"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 401 or 409', () => pm.expect([401, 409]).to.include(pm.response.code));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "[DESTRUCTIVE] Delete Account (soft_delete or hard_delete)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{localAccessToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"reasonCode\": \"USER_REQUESTED\"\n}" },
+            "url": "{{userBaseUrl}}/v1/users/{{localUserId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', () => pm.response.to.have.status(202));",
+                  "pm.test('Status is PENDING_DELETION', () => pm.expect(pm.response.json().data.status).to.eql('PENDING_DELETION'));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

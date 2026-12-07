@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpStatus,
   Inject,
   Injectable,
   InternalServerErrorException,
@@ -12,10 +13,13 @@ import {
 import { ClientProxy } from '@nestjs/microservices';
 import { randomUUID } from 'crypto';
 import { firstValueFrom, timeout } from 'rxjs';
+import { AuthenticatedPrincipal } from '../auth/guards/jwt-auth.guard';
+import { ApiErrorException } from '../common/errors/api-error.exception';
 import { DatabaseService } from '../database/database.service';
 import { CompleteProfileDto } from './dto/complete-profile.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
-import { OutboxRow } from './outbox.service';
+import { ResponseField, SortField } from './dto/search-users.dto';
+import { ParsedSearchBody, ParsedSearchQuery } from './pipes/user-search.pipes';
 
 interface CreateCredentialsResponse {
   success: boolean;
@@ -32,6 +36,17 @@ export interface CreateOAuthUserPayload {
   name?: string;
   provider?: string;
   idempotencyKey?: string;
+}
+
+export interface UserProfileDto {
+  id: string;
+  name: string;
+  email: string;
+  credentialId: string;
+  phone: string | null;
+  profileCompleted: boolean;
+  profileCompletedAt: string | null;
+  createdAt: string;
 }
 
 export interface CreateOAuthUserResult {
@@ -65,25 +80,47 @@ export interface UserRecord {
   created_at: string;
 }
 
-export interface UserProfileDto {
-  id: string;
-  name: string;
-  email: string;
-  credentialId: string;
-  phone: string | null;
-  profileCompleted: boolean;
-  profileCompletedAt: string | null;
-  createdAt: string;
+interface SearchRow {
+  id?: string;
+  name?: string;
+  email?: string;
+  status?: string;
+  created_at?: Date | string;
+  updated_at?: Date | string;
 }
+
+const SORT_COLUMN_MAP: Record<SortField, string> = {
+  id: 'u.id',
+  name: 'u.name',
+  createdAt: 'u.created_at',
+  status: 'u.status',
+};
+
+const SELECT_COLUMN_MAP: Record<ResponseField, string> = {
+  id: 'u.id',
+  name: 'u.name',
+  email: 'u.email',
+  status: 'u.status',
+  createdAt: 'u.created_at',
+  updatedAt: 'u.updated_at',
+};
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
+const SOCIAL_OAUTH_PROVIDERS = ['google', 'apple', 'facebook'] as const;
 
 @Injectable()
 export class UsersService implements OnModuleInit {
   private readonly logger = new Logger(UsersService.name);
+  private readonly queryTimeoutMs =
+    Number(process.env.USER_DB_QUERY_TIMEOUT_MS) || 5_000;
 
   constructor(
     @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
     private readonly db: DatabaseService,
-  ) {}
+  ) { }
 
   async onModuleInit() {
     try {
@@ -307,8 +344,8 @@ export class UsersService implements OnModuleInit {
       const res = userId
         ? await client.query('DELETE FROM users WHERE id = $1', [userId])
         : await client.query('DELETE FROM users WHERE credential_id = $1', [
-            credentialId,
-          ]);
+          credentialId,
+        ]);
       const deletedCount = res.rowCount ?? 0;
 
       const result: DeleteOAuthUserResult = {
@@ -349,38 +386,6 @@ export class UsersService implements OnModuleInit {
     return this.toProfileDto(res.rows[0]);
   }
 
-  /**
-   * Completes an OAuth-registered user's profile and marks `profile_completed = TRUE`.
-   */
-  async completeProfile(
-    userId: string,
-    dto: CompleteProfileDto,
-  ): Promise<UserProfileDto> {
-    const trimmedName = dto?.name?.trim();
-    if (!trimmedName) {
-      throw new BadRequestException('name must not be empty');
-    }
-
-    const normalizedPhone = dto?.phone !== undefined ? dto.phone.trim() || null : undefined;
-
-    const res = await this.db.query<UserRecord>(
-      `UPDATE users
-       SET name = $2,
-           phone = COALESCE($3, phone),
-           profile_completed = TRUE,
-           profile_completed_at = COALESCE(profile_completed_at, NOW())
-       WHERE id = $1
-       RETURNING id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at`,
-      [userId, trimmedName, normalizedPhone ?? null],
-    );
-
-    if (res.rows.length === 0) {
-      throw new NotFoundException('User profile not found');
-    }
-
-    return this.toProfileDto(res.rows[0]);
-  }
-
   private toProfileDto(row: UserRecord): UserProfileDto {
     return {
       id: row.id,
@@ -400,22 +405,456 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
-   * Lists all registered users from PostgreSQL.
+   * Executes paginated, filtered, and sorted user search with parameterized SQL.
    */
-  async findAll(): Promise<UserRecord[]> {
-    const res = await this.db.query<UserRecord>(
-      'SELECT id, name, email, credential_id, phone, profile_completed, profile_completed_at, created_at FROM users ORDER BY created_at DESC',
+  async searchUsers(
+    query: ParsedSearchQuery,
+    body: ParsedSearchBody,
+    correlationId: string,
+  ) {
+    const { whereSql, params } = this.buildWhereClause(body);
+    const selectCols = body.fields
+      .map((field) => SELECT_COLUMN_MAP[field])
+      .join(', ');
+    const orderBySql = query.sort
+      .map((s) => `${SORT_COLUMN_MAP[s.field]} ${s.direction}`)
+      .join(', ');
+
+    const offset = (query.page - 1) * query.count;
+    const dataParams = [...params, query.count, offset];
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
+
+    const dataSql = `SELECT ${selectCols}
+      FROM users u
+      ${whereSql}
+      ORDER BY ${orderBySql}
+      LIMIT $${limitIdx} OFFSET $${offsetIdx}`;
+
+    this.logger.log(
+      `[correlationId=${correlationId}] Searching users page=${query.page} count=${query.count} totalMode=${query.totalMode}`,
     );
-    return res.rows;
+
+    const dataPromise = this.db.query<SearchRow>(
+      dataSql,
+      dataParams,
+      this.queryTimeoutMs,
+    );
+
+    if (query.totalMode === 'none') {
+      const dataResult = await dataPromise;
+      return {
+        success: true,
+        message: 'Users retrieved successfully',
+        data: dataResult.rows.map((row) => this.mapSearchRow(row, body.fields)),
+        pagination: {
+          page: query.page,
+          count: query.count,
+        },
+      };
+    }
+
+    const countSql = `SELECT COUNT(*)::int AS total FROM users u ${whereSql}`;
+    const countPromise = this.db.query<{ total: number }>(
+      countSql,
+      params,
+      this.queryTimeoutMs,
+    );
+
+    const [dataResult, countResult] = await Promise.all([
+      dataPromise,
+      countPromise,
+    ]);
+    const total = Number(countResult.rows[0]?.total ?? 0);
+    const pages = Math.ceil(total / query.count);
+
+    return {
+      success: true,
+      message: 'Users retrieved successfully',
+      data: dataResult.rows.map((row) => this.mapSearchRow(row, body.fields)),
+      pagination: {
+        page: query.page,
+        count: query.count,
+        total,
+        pages,
+      },
+    };
+  }
+
+  private buildWhereClause(body: ParsedSearchBody): {
+    whereSql: string;
+    params: unknown[];
+  } {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    const addParam = (value: unknown): string => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+
+    if (body.search?.name !== undefined) {
+      const p = addParam(`%${escapeLikePattern(body.search.name)}%`);
+      clauses.push(`u.name ILIKE ${p} ESCAPE '\\'`);
+    }
+
+    if (body.search?.email !== undefined) {
+      const p = addParam(body.search.email);
+      clauses.push(`u.email = ${p}`);
+    }
+
+    const f = body.filters;
+    if (f) {
+      if (f.status !== undefined) {
+        const p = addParam(f.status);
+        clauses.push(`u.status = ANY(${p}::text[])`);
+      }
+
+      if (f.name?.startsWith !== undefined) {
+        const p = addParam(`${escapeLikePattern(f.name.startsWith)}%`);
+        clauses.push(`u.name ILIKE ${p} ESCAPE '\\'`);
+      }
+      if (f.name?.exact !== undefined) {
+        const p = addParam(f.name.exact);
+        clauses.push(`LOWER(u.name) = LOWER(${p})`);
+      }
+      if (f.name?.contains !== undefined) {
+        const p = addParam(`%${escapeLikePattern(f.name.contains)}%`);
+        clauses.push(`u.name ILIKE ${p} ESCAPE '\\'`);
+      }
+
+      if (f.email?.exact !== undefined) {
+        const p = addParam(f.email.exact);
+        clauses.push(`u.email = ${p}`);
+      }
+      if (f.email?.contains !== undefined) {
+        const p = addParam(`%${escapeLikePattern(f.email.contains)}%`);
+        clauses.push(`u.email ILIKE ${p} ESCAPE '\\'`);
+      }
+
+      this.appendDateClauses('u.created_at', f.createdAt, clauses, addParam);
+      this.appendDateClauses('u.updated_at', f.updatedAt, clauses, addParam);
+
+      if (f.deletedAt !== undefined) {
+        clauses.push(
+          f.deletedAt.isMissing
+            ? 'u.deleted_at IS NULL'
+            : 'u.deleted_at IS NOT NULL',
+        );
+      }
+    }
+
+    // Exclude soft-deleted (status = 'DELETED') accounts by default unless caller explicitly
+    // filters by status or deletedAt.
+    if (f?.status === undefined && f?.deletedAt === undefined) {
+      clauses.push("u.status <> 'DELETED'");
+    }
+
+    const whereSql =
+      clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    return { whereSql, params };
+  }
+
+  private appendDateClauses(
+    column: string,
+    dateFilter: { from?: string; to?: string; eq?: string } | undefined,
+    clauses: string[],
+    addParam: (value: unknown) => string,
+  ): void {
+    if (!dateFilter) {
+      return;
+    }
+    if (dateFilter.eq !== undefined) {
+      clauses.push(`${column} = ${addParam(dateFilter.eq)}::timestamptz`);
+    }
+    if (dateFilter.from !== undefined) {
+      clauses.push(`${column} >= ${addParam(dateFilter.from)}::timestamptz`);
+    }
+    if (dateFilter.to !== undefined) {
+      clauses.push(`${column} <= ${addParam(dateFilter.to)}::timestamptz`);
+    }
+  }
+
+  private mapSearchRow(
+    row: SearchRow,
+    fields: ResponseField[],
+  ): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const field of fields) {
+      switch (field) {
+        case 'id':
+          out.id = row.id;
+          break;
+        case 'name':
+          out.name = row.name;
+          break;
+        case 'email':
+          out.email = row.email;
+          break;
+        case 'status':
+          out.status = row.status;
+          break;
+        case 'createdAt':
+          out.createdAt = this.toIsoString(row.created_at);
+          break;
+        case 'updatedAt':
+          out.updatedAt = this.toIsoString(row.updated_at);
+          break;
+      }
+    }
+    return out;
+  }
+
+  private toIsoString(value: Date | string | undefined): string | undefined {
+    if (value === undefined || value === null) {
+      return undefined;
+    }
+    if (value instanceof Date) {
+      return value.toISOString();
+    }
+    return new Date(value).toISOString();
+  }
+
+  private assertValidDob(rawDob: string): string {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawDob);
+    if (!match) {
+      throw new ApiErrorException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'dob must be a valid date in YYYY-MM-DD format',
+        [{ field: 'dob', code: 'VALIDATION_ERROR', message: 'Invalid date format' }],
+      );
+    }
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    if (
+      parsed.getUTCFullYear() !== year ||
+      parsed.getUTCMonth() + 1 !== month ||
+      parsed.getUTCDate() !== day
+    ) {
+      throw new ApiErrorException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'dob must be a valid calendar date',
+        [{ field: 'dob', code: 'VALIDATION_ERROR', message: 'Invalid calendar date' }],
+      );
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (rawDob > todayIso) {
+      throw new ApiErrorException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'dob cannot be in the future',
+        [{ field: 'dob', code: 'VALIDATION_ERROR', message: 'Date cannot be in the future' }],
+      );
+    }
+
+    return rawDob;
   }
 
   /**
-   * Lists Outbox events from PostgreSQL for inspection.
+   * Completes onboarding profile fields for an eligible verified Social OAuth user.
    */
-  async findOutbox(): Promise<OutboxRow[]> {
-    const res = await this.db.query<OutboxRow>(
-      'SELECT id, event_type, payload, status, attempts, last_error, created_at, processed_at FROM outbox ORDER BY created_at DESC LIMIT 50',
-    );
-    return res.rows;
+  async completeProfile(
+    principal: AuthenticatedPrincipal,
+    dto: CompleteProfileDto,
+    correlationId: string,
+  ) {
+    const userId = principal.sub;
+    const dob = this.assertValidDob(dto.dob.trim());
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const mobileNumber = dto.mobile_number.trim();
+
+    const provider = principal.provider?.trim().toLowerCase();
+    if (
+      !provider ||
+      !(SOCIAL_OAUTH_PROVIDERS as readonly string[]).includes(provider)
+    ) {
+      throw new ApiErrorException(
+        HttpStatus.FORBIDDEN,
+        'OAUTH_PROVIDER_NOT_ELIGIBLE',
+        'Profile completion is only available for eligible social OAuth accounts',
+      );
+    }
+
+    if (principal.emailVerified !== true) {
+      throw new ApiErrorException(
+        HttpStatus.FORBIDDEN,
+        'EMAIL_NOT_VERIFIED',
+        'A verified provider email is required to complete profile',
+      );
+    }
+
+    try {
+      const updated = await this.db.withTransaction(async (client) => {
+        const userRes = await client.query<{
+          id: string;
+          email: string;
+          status: string;
+          profile_completed: boolean;
+        }>(
+          `SELECT id, email, status, profile_completed
+           FROM users
+           WHERE id = $1
+           FOR UPDATE`,
+          [userId],
+        );
+
+        const userRow = userRes.rows[0];
+        if (!userRow) {
+          throw new ApiErrorException(
+            HttpStatus.NOT_FOUND,
+            'USER_NOT_FOUND',
+            'Authenticated user profile was not found',
+          );
+        }
+
+        if (userRow.profile_completed) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'PROFILE_ALREADY_COMPLETED',
+            'User profile has already been completed',
+          );
+        }
+
+        if (userRow.status !== 'ACTIVE') {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'INVALID_ACCOUNT_STATE',
+            `Profile cannot be completed when account status is ${userRow.status}`,
+          );
+        }
+
+        const emailConflict = await client.query<{ id: string }>(
+          `SELECT id
+           FROM users
+           WHERE LOWER(email) = LOWER($1) AND id <> $2
+           LIMIT 1`,
+          [normalizedEmail, userId],
+        );
+        if (emailConflict.rows.length > 0) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'EMAIL_ALREADY_EXISTS',
+            'Email address is already associated with another account',
+            [{ field: 'email', code: 'EMAIL_ALREADY_EXISTS', message: 'Email already in use' }],
+          );
+        }
+
+        const authoritativeEmail = userRow.email.trim().toLowerCase();
+        const trustedTokenEmail = principal.email?.trim().toLowerCase();
+        if (
+          normalizedEmail !== authoritativeEmail ||
+          (trustedTokenEmail && normalizedEmail !== trustedTokenEmail)
+        ) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'EMAIL_CHANGE_VERIFICATION_REQUIRED',
+            'Submitted email must match your verified account email; changing email without verified email delivery is not permitted',
+            [
+              {
+                field: 'email',
+                code: 'EMAIL_CHANGE_VERIFICATION_REQUIRED',
+                message: 'Email cannot be replaced without verified ownership',
+              },
+            ],
+          );
+        }
+
+        const mobileConflict = await client.query<{ id: string }>(
+          `SELECT id
+           FROM users
+           WHERE mobile_number = $1 AND id <> $2
+           LIMIT 1`,
+          [mobileNumber, userId],
+        );
+        if (mobileConflict.rows.length > 0) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'MOBILE_NUMBER_ALREADY_EXISTS',
+            'Mobile number is already associated with another account',
+            [
+              {
+                field: 'mobile_number',
+                code: 'MOBILE_NUMBER_ALREADY_EXISTS',
+                message: 'Mobile number already in use',
+              },
+            ],
+          );
+        }
+
+        const res = await client.query<{
+          id: string;
+          email: string;
+          gender: string;
+          dob: string;
+          mobile_number: string;
+          profile_completed: boolean;
+          profile_completed_at: Date | string;
+        }>(
+          `UPDATE users
+           SET gender = $2,
+               dob = $3::date,
+               mobile_number = $4,
+               profile_completed = TRUE,
+               profile_completed_at = COALESCE(profile_completed_at, NOW()),
+               updated_at = NOW(),
+               version = version + 1
+           WHERE id = $1
+           RETURNING id, email, gender, dob::text AS dob, mobile_number, profile_completed, profile_completed_at`,
+          [userId, dto.gender, dob, mobileNumber],
+        );
+        return res.rows[0];
+      });
+
+      this.logger.log(
+        `[correlationId=${correlationId}] Completed profile for user=${updated.id}`,
+      );
+
+      return {
+        success: true,
+        message: 'Profile completed successfully',
+        data: {
+          userId: updated.id,
+          email: updated.email,
+          gender: updated.gender,
+          dob: updated.dob,
+          mobile_number: updated.mobile_number,
+          profile_completed: updated.profile_completed,
+          profile_completed_at: this.toIsoString(updated.profile_completed_at),
+        },
+      };
+    } catch (error) {
+      if (error instanceof ApiErrorException) {
+        throw error;
+      }
+
+      const pgErr = error as { code?: string; constraint?: string };
+      if (pgErr?.code === '23505') {
+        if (pgErr.constraint === 'uq_users_mobile_number') {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'MOBILE_NUMBER_ALREADY_EXISTS',
+            'Mobile number is already associated with another account',
+          );
+        }
+        if (
+          pgErr.constraint === 'users_email_key' ||
+          pgErr.constraint === 'uq_users_email_lower'
+        ) {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'EMAIL_ALREADY_EXISTS',
+            'Email address is already associated with another account',
+          );
+        }
+      }
+
+      throw error;
+    }
   }
 }
