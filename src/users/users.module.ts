@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ClientsModule, Transport } from '@nestjs/microservices';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { JwtAuthModule } from '../auth/jwt/jwt.module';
+import { RevocationModule } from '../auth/revocation/revocation.module';
 import { USER_ENTITIES } from '../entities';
 import { AuthClientModule } from '../auth/auth-client.module';
 import { DatabaseService } from '../database/database.service';
@@ -19,7 +19,7 @@ import { UsersService } from './users.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature(USER_ENTITIES),
-    JwtAuthModule,
+    RevocationModule,
     AuthClientModule,
     ClientsModule.register([
       {

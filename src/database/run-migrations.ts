@@ -1,6 +1,59 @@
+import { existsSync, readdirSync, readFileSync } from 'fs';
+import { join } from 'path';
 import { AppDataSource } from './data-source';
 
 const USER_MIGRATION_LOCK_ID = 48291043;
+
+async function applySqlMigrations(
+  qr: ReturnType<typeof AppDataSource.createQueryRunner>,
+): Promise<string[]> {
+  const migrationsDir = join(__dirname, 'migrations');
+  if (!existsSync(migrationsDir)) {
+    return [];
+  }
+
+  const sqlFiles = readdirSync(migrationsDir)
+    .filter((file) => file.endsWith('.sql'))
+    .sort();
+  if (sqlFiles.length === 0) {
+    return [];
+  }
+
+  await qr.query(`
+    CREATE TABLE IF NOT EXISTS sql_migrations (
+      filename TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
+  const appliedRows = (await qr.query(
+    'SELECT filename FROM sql_migrations',
+  )) as Array<{ filename: string }>;
+  const applied = new Set(appliedRows.map((row) => row.filename));
+  const newlyApplied: string[] = [];
+
+  for (const file of sqlFiles) {
+    if (applied.has(file)) {
+      continue;
+    }
+    const sql = readFileSync(join(migrationsDir, file), 'utf8');
+    await qr.startTransaction();
+    try {
+      await qr.query(sql);
+      await qr.query(
+        'INSERT INTO sql_migrations (filename) VALUES ($1)',
+        [file],
+      );
+      await qr.commitTransaction();
+      newlyApplied.push(file);
+    } catch (error) {
+      await qr.rollbackTransaction();
+      throw error;
+    }
+  }
+
+  return newlyApplied;
+}
 
 async function main(): Promise<void> {
   await AppDataSource.initialize();
@@ -16,6 +69,13 @@ async function main(): Promise<void> {
       );
     } else {
       console.log('user_db TypeORM schema is up to date (0 pending migrations)');
+    }
+
+    const sqlExecuted = await applySqlMigrations(qr);
+    if (sqlExecuted.length > 0) {
+      console.log(
+        `Applied user_db SQL migrations: ${sqlExecuted.join(', ')}`,
+      );
     }
   } finally {
     try {
