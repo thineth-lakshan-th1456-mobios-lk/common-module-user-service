@@ -1,14 +1,16 @@
 import { Logger } from '@nestjs/common';
-import { DatabaseService } from './database.service';
+import { AppDataSource } from './data-source';
 
 async function main() {
   const logger = new Logger('DatabaseMigrate');
-  const db = new DatabaseService();
+  await AppDataSource.initialize();
   try {
-    await db.onModuleInit();
-    logger.log('Database migrations completed successfully');
+    const executed = await AppDataSource.runMigrations();
+    logger.log(
+      `Database migrations completed successfully (${executed.length} executed)`,
+    );
   } finally {
-    await db.onModuleDestroy();
+    await AppDataSource.destroy();
   }
 }
 

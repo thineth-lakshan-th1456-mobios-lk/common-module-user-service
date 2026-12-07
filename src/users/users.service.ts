@@ -438,7 +438,6 @@ export class UsersService implements OnModuleInit {
     const dataPromise = this.db.query<SearchRow>(
       dataSql,
       dataParams,
-      this.queryTimeoutMs,
     );
 
     if (query.totalMode === 'none') {
@@ -458,7 +457,6 @@ export class UsersService implements OnModuleInit {
     const countPromise = this.db.query<{ total: number }>(
       countSql,
       params,
-      this.queryTimeoutMs,
     );
 
     const [dataResult, countResult] = await Promise.all([
