@@ -40,7 +40,7 @@ import { UsersLifecycleService } from './users-lifecycle.service';
 @Controller('v1/users')
 @UseFilters(ApiExceptionFilter)
 export class UsersLifecycleController {
-  constructor(private readonly lifecycleService: UsersLifecycleService) {}
+  constructor(private readonly lifecycleService: UsersLifecycleService) { }
 
   private resolveCorrelationId(
     rawHeader: string | string[] | undefined,
@@ -104,7 +104,7 @@ export class UsersLifecycleController {
     });
   }
 
-  @Post(':userId/reactivate')
+  @Post(':userId/active')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(JwtAuthGuard)
   @AllowReactivationToken()
