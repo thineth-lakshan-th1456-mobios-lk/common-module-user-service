@@ -5,11 +5,13 @@ import { RevocationModule } from '../auth/revocation/revocation.module';
 import { USER_ENTITIES } from '../entities';
 import { AuthClientModule } from '../auth/auth-client.module';
 import { DatabaseService } from '../database/database.service';
+import { StorageModule } from '../storage/storage.module';
 import { AccountPolicyConfig } from './config/account-policy.config';
 import { OutboxService } from './outbox.service';
 import { SagaTimeoutSweeper } from './saga-timeout.sweeper';
 import { UsersLifecycleController } from './users-lifecycle.controller';
 import { UsersLifecycleService } from './users-lifecycle.service';
+import { UsersMeProfileController } from './users-me-profile.controller';
 import { UsersProfileController } from './users-profile.controller';
 import { UsersSagaController } from './users-saga.controller';
 import { UsersSearchController } from './users-search.controller';
@@ -21,6 +23,7 @@ import { UsersService } from './users.service';
     TypeOrmModule.forFeature(USER_ENTITIES),
     RevocationModule,
     AuthClientModule,
+    StorageModule,
     ClientsModule.register([
       {
         name: 'AUTH_SERVICE',
@@ -44,6 +47,7 @@ import { UsersService } from './users.service';
   ],
   controllers: [
     UsersController,
+    UsersMeProfileController,
     UsersProfileController,
     UsersSearchController,
     UsersLifecycleController,

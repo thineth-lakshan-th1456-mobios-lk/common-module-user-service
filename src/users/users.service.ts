@@ -16,10 +16,15 @@ import { firstValueFrom, timeout } from 'rxjs';
 import { AuthenticatedPrincipal } from '../auth/guards/jwt-auth.guard';
 import { ApiErrorException } from '../common/errors/api-error.exception';
 import { DatabaseService } from '../database/database.service';
+import {
+  OBJECT_STORAGE,
+  ObjectStoragePort,
+} from '../storage/object-storage.interface';
 import { CompleteProfileDto } from './dto/complete-profile.dto';
 import { RegisterUserDto } from './dto/register-user.dto';
 import { ResponseField, SortField } from './dto/search-users.dto';
 import { ParsedSearchBody, ParsedSearchQuery } from './pipes/user-search.pipes';
+import { ValidatedProfileImage } from './utils/image-validation.util';
 
 interface CreateCredentialsResponse {
   success: boolean;
@@ -120,6 +125,7 @@ export class UsersService implements OnModuleInit {
   constructor(
     @Inject('AUTH_SERVICE') private readonly authClient: ClientProxy,
     private readonly db: DatabaseService,
+    @Inject(OBJECT_STORAGE) private readonly objectStorage: ObjectStoragePort,
   ) { }
 
   async onModuleInit() {
@@ -854,5 +860,154 @@ export class UsersService implements OnModuleInit {
 
       throw error;
     }
+  }
+
+  /**
+   * Uploads a validated profile picture, updates PostgreSQL atomically,
+   * and deletes any previous object only after the transaction commits.
+   */
+  async updateProfilePicture(
+    userId: string,
+    validatedImage: ValidatedProfileImage,
+    correlationId = 'none',
+  ) {
+    const existingCheck = await this.db.query<{ id: string; status: string }>(
+      `SELECT id, status
+       FROM users
+       WHERE id = $1
+       LIMIT 1`,
+      [userId],
+    );
+    const existingUser = existingCheck.rows[0];
+    if (!existingUser) {
+      throw new ApiErrorException(
+        HttpStatus.NOT_FOUND,
+        'USER_NOT_FOUND',
+        'Authenticated user profile was not found',
+      );
+    }
+    if (existingUser.status !== 'ACTIVE') {
+      throw new ApiErrorException(
+        HttpStatus.CONFLICT,
+        'INVALID_ACCOUNT_STATE',
+        `Profile picture cannot be updated when account status is ${existingUser.status}`,
+      );
+    }
+
+    const newKey = `users/${userId}/${randomUUID()}.${validatedImage.extension}`;
+    const uploaded = await this.objectStorage.uploadObject({
+      key: newKey,
+      body: validatedImage.buffer,
+      contentType: validatedImage.contentType,
+      cacheControl: 'public, max-age=31536000',
+    });
+
+    let previousKey: string | null = null;
+    let updatedRow: {
+      id: string;
+      profile_picture_url: string;
+      profile_picture_key: string;
+      profile_picture_updated_at: Date | string;
+    };
+
+    try {
+      const txResult = await this.db.withTransaction(async (client) => {
+        const lockedRes = await client.query<{
+          id: string;
+          status: string;
+          profile_picture_key: string | null;
+        }>(
+          `SELECT id, status, profile_picture_key
+           FROM users
+           WHERE id = $1
+           FOR UPDATE`,
+          [userId],
+        );
+        const lockedUser = lockedRes.rows[0];
+        if (!lockedUser) {
+          throw new ApiErrorException(
+            HttpStatus.NOT_FOUND,
+            'USER_NOT_FOUND',
+            'Authenticated user profile was not found',
+          );
+        }
+        if (lockedUser.status !== 'ACTIVE') {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'INVALID_ACCOUNT_STATE',
+            `Profile picture cannot be updated when account status is ${lockedUser.status}`,
+          );
+        }
+
+        const updateRes = await client.query<{
+          id: string;
+          profile_picture_url: string;
+          profile_picture_key: string;
+          profile_picture_updated_at: Date | string;
+        }>(
+          `UPDATE users
+           SET profile_picture_url = $2,
+               profile_picture_key = $3,
+               profile_picture_updated_at = NOW(),
+               updated_at = NOW(),
+               version = version + 1
+           WHERE id = $1
+           RETURNING id, profile_picture_url, profile_picture_key, profile_picture_updated_at`,
+          [userId, uploaded.url, uploaded.key],
+        );
+
+        return {
+          previousKey: lockedUser.profile_picture_key,
+          updated: updateRes.rows[0],
+        };
+      });
+
+      previousKey = txResult.previousKey;
+      updatedRow = txResult.updated;
+    } catch (error) {
+      try {
+        await this.objectStorage.deleteObject(uploaded.key);
+      } catch (cleanupError) {
+        const safeErrName =
+          cleanupError instanceof Error
+            ? cleanupError.name
+            : 'UnknownCleanupError';
+        this.logger.error(
+          `[correlationId=${correlationId}] Failed to compensate uploaded object key=${uploaded.key} for user=${userId} error=${safeErrName}`,
+        );
+      }
+      throw error;
+    }
+
+    if (previousKey && previousKey !== uploaded.key) {
+      try {
+        await this.objectStorage.deleteObject(previousKey);
+      } catch (cleanupError) {
+        const safeErrName =
+          cleanupError instanceof Error
+            ? cleanupError.name
+            : 'UnknownCleanupError';
+        this.logger.warn(
+          `[correlationId=${correlationId}] Failed to delete previous profile picture key=${previousKey} for user=${userId} error=${safeErrName}`,
+        );
+      }
+    }
+
+    this.logger.log(
+      `[correlationId=${correlationId}] Updated profile picture key=${updatedRow.profile_picture_key} for user=${updatedRow.id}`,
+    );
+
+    return {
+      success: true,
+      message: 'Profile picture updated successfully',
+      data: {
+        userId: updatedRow.id,
+        profile_picture_url: updatedRow.profile_picture_url,
+        profile_picture_key: updatedRow.profile_picture_key,
+        profile_picture_updated_at: this.toIsoString(
+          updatedRow.profile_picture_updated_at,
+        ),
+      },
+    };
   }
 }

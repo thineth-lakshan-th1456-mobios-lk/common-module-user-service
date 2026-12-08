@@ -24,6 +24,15 @@ export class UserEntity {
   @Column({ name: 'profile_completed_at', type: 'timestamptz', nullable: true })
   profileCompletedAt!: Date | null;
 
+  @Column({ name: 'profile_picture_url', type: 'text', nullable: true })
+  profilePictureUrl!: string | null;
+
+  @Column({ name: 'profile_picture_key', type: 'text', nullable: true })
+  profilePictureKey!: string | null;
+
+  @Column({ name: 'profile_picture_updated_at', type: 'timestamptz', nullable: true })
+  profilePictureUpdatedAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz', default: () => 'NOW()' })
   createdAt!: Date;
 }
