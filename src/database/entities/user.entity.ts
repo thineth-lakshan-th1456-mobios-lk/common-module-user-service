@@ -44,6 +44,78 @@ export class UserEntity {
   })
   profileCompletedAt!: Date | null;
 
+  @Column({ name: 'profile_picture_url', type: 'text', nullable: true })
+  profilePictureUrl!: string | null;
+
+  @Column({ name: 'profile_picture_key', type: 'text', nullable: true })
+  profilePictureKey!: string | null;
+
+  @Column({
+    name: 'profile_picture_updated_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  profilePictureUpdatedAt!: Date | null;
+
+  @Column({ name: 'registration_channel', type: 'text', nullable: true })
+  registrationChannel!: string | null;
+
+  @Column({ name: 'email_verified', type: 'boolean', default: false })
+  emailVerified!: boolean;
+
+  @Column({ name: 'email_verified_at', type: 'timestamptz', nullable: true })
+  emailVerifiedAt!: Date | null;
+
+  @Column({ name: 'mobile_verified', type: 'boolean', default: false })
+  mobileVerified!: boolean;
+
+  @Column({ name: 'mobile_verified_at', type: 'timestamptz', nullable: true })
+  mobileVerifiedAt!: Date | null;
+
+  @Column({ name: 'account_verified', type: 'boolean', default: true })
+  accountVerified!: boolean;
+
+  @Column({ name: 'account_verified_at', type: 'timestamptz', nullable: true })
+  accountVerifiedAt!: Date | null;
+
+  @Column({ name: 'email_otp_hash', type: 'text', nullable: true })
+  emailOtpHash!: string | null;
+
+  @Column({ name: 'email_otp_expires_at', type: 'timestamptz', nullable: true })
+  emailOtpExpiresAt!: Date | null;
+
+  @Column({ name: 'email_otp_attempts', type: 'int', default: 0 })
+  emailOtpAttempts!: number;
+
+  @Column({ name: 'email_otp_resend_count', type: 'int', default: 0 })
+  emailOtpResendCount!: number;
+
+  @Column({
+    name: 'email_otp_last_sent_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  emailOtpLastSentAt!: Date | null;
+
+  @Column({ name: 'mobile_otp_hash', type: 'text', nullable: true })
+  mobileOtpHash!: string | null;
+
+  @Column({ name: 'mobile_otp_expires_at', type: 'timestamptz', nullable: true })
+  mobileOtpExpiresAt!: Date | null;
+
+  @Column({ name: 'mobile_otp_attempts', type: 'int', default: 0 })
+  mobileOtpAttempts!: number;
+
+  @Column({ name: 'mobile_otp_resend_count', type: 'int', default: 0 })
+  mobileOtpResendCount!: number;
+
+  @Column({
+    name: 'mobile_otp_last_sent_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  mobileOtpLastSentAt!: Date | null;
+
   @Column({ type: 'text', default: 'ACTIVE' })
   status!: string;
 
