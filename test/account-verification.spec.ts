@@ -113,6 +113,7 @@ describe('REQ-12 Configurable Account Verification', () => {
     const usersService = new UsersService(
       authClient as never,
       {} as DatabaseService,
+      {} as never,
       userRepo as never,
       { insert: jest.fn() } as never,
       dataSource as never,
