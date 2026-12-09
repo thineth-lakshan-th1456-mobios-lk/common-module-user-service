@@ -1,23 +1,26 @@
 import { HttpStatus, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import type sharpNamespace from 'sharp';
 import request = require('supertest');
+import { DataSource } from 'typeorm';
 import {
   AuthenticatedRequest,
   JwtAuthGuard,
-} from '../src/auth/guards/jwt-auth.guard';
+} from '../src/common/guards/jwt-auth.guard';
 import { ApiErrorException } from '../src/common/errors/api-error.exception';
+import { OutboxEntity, UserEntity } from '../src/database/entities';
 import { DatabaseService } from '../src/database/database.service';
 import {
   OBJECT_STORAGE,
   ObjectStoragePort,
 } from '../src/storage/object-storage.interface';
-import { UsersMeProfileController } from '../src/users/users-me-profile.controller';
-import { UsersService } from '../src/users/users.service';
+import { UsersMeProfileController } from '../src/controllers/users-me-profile.controller';
+import { UsersService } from '../src/services/users.service';
 import {
   ValidatedProfileImage,
   validateAndSanitizeProfileImage,
-} from '../src/users/utils/image-validation.util';
+} from '../src/utils/image-validation.util';
 
 const sharpModule = require('sharp') as
   | typeof sharpNamespace
@@ -210,6 +213,9 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
         { provide: 'AUTH_SERVICE', useValue: { connect: jest.fn(), close: jest.fn() } },
         { provide: DatabaseService, useValue: dbMock },
         { provide: OBJECT_STORAGE, useValue: storageMock },
+        { provide: getRepositoryToken(UserEntity), useValue: {} },
+        { provide: getRepositoryToken(OutboxEntity), useValue: {} },
+        { provide: DataSource, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)

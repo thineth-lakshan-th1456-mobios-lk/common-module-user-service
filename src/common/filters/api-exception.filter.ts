@@ -8,7 +8,10 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import type { Request, Response } from 'express';
-import { ApiErrorDetail, ApiErrorException } from '../errors/api-error.exception';
+import {
+  ApiErrorDetail,
+  ApiErrorException,
+} from '../errors/api-error.exception';
 
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
@@ -30,7 +33,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     if (exception instanceof ApiErrorException) {
       const status = exception.getStatus();
       res.status(status).json({
-        success: false,
+        status: 'failed',
         message: exception.message,
         error: {
           code: exception.code,
@@ -57,7 +60,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       const details = this.resolveDetails(body);
 
       res.status(status).json({
-        success: false,
+        status: 'failed',
         message,
         error: {
           code,
@@ -75,7 +78,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
     );
 
     res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
-      success: false,
+      status: 'failed',
       message: 'An unexpected internal error occurred.',
       error: {
         code: 'INTERNAL_SERVER_ERROR',
@@ -92,7 +95,11 @@ export class ApiExceptionFilter implements ExceptionFilter {
     if (typeof body === 'object' && body !== null) {
       if (typeof body.code === 'string') return body.code;
       const nested = body.error as Record<string, unknown> | undefined;
-      if (nested && typeof nested === 'object' && typeof nested.code === 'string') {
+      if (
+        nested &&
+        typeof nested === 'object' &&
+        typeof nested.code === 'string'
+      ) {
         return nested.code;
       }
     }
@@ -135,11 +142,18 @@ export class ApiExceptionFilter implements ExceptionFilter {
   ): ApiErrorDetail[] {
     if (typeof body !== 'object' || body === null) return [];
     if (Array.isArray(body.details)) return body.details;
-    if (body.error && typeof body.error === 'object' && Array.isArray(body.error.details)) {
+    if (
+      body.error &&
+      typeof body.error === 'object' &&
+      Array.isArray(body.error.details)
+    ) {
       return body.error.details;
     }
     if (Array.isArray(body.message)) {
-      return body.message.map((msg) => ({ code: 'VALIDATION_ERROR', message: msg }));
+      return body.message.map((msg) => ({
+        code: 'VALIDATION_ERROR',
+        message: msg,
+      }));
     }
     return [];
   }
