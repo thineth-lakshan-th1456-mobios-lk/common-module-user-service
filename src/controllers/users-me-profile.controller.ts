@@ -1,0 +1,159 @@
+import {
+  ArgumentsHost,
+  Catch,
+  Controller,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Patch,
+  PayloadTooLargeException,
+  Req,
+  Res,
+  UploadedFile,
+  UseFilters,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiConsumes,
+  ApiHeader,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { randomUUID } from 'crypto';
+import type { Response } from 'express';
+import { memoryStorage } from 'multer';
+import {
+  AuthenticatedRequest,
+  JwtAuthGuard,
+} from '../common/guards/jwt-auth.guard';
+import { ApiErrorException } from '../common/errors/api-error.exception';
+import { ApiExceptionFilter } from '../common/filters/api-exception.filter';
+import { UpdateProfilePictureResponseDto } from '../dto/update-profile-picture.dto';
+import { UsersService } from '../services/users.service';
+import {
+  resolveProfilePictureMaxBytes,
+  validateAndSanitizeProfileImage,
+} from '../utils/image-validation.util';
+
+@Catch()
+class ProfilePictureExceptionFilter extends ApiExceptionFilter {
+  override catch(exception: unknown, host: ArgumentsHost): void {
+    if (exception instanceof PayloadTooLargeException) {
+      const maxBytes = resolveProfilePictureMaxBytes();
+      super.catch(
+        new ApiErrorException(
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
+          `Profile picture must not exceed ${maxBytes} bytes`,
+          [
+            {
+              field: 'file',
+              code: 'VALIDATION_ERROR',
+              message: `Maximum allowed file size is ${maxBytes} bytes`,
+            },
+          ],
+        ),
+        host,
+      );
+      return;
+    }
+
+    super.catch(exception, host);
+  }
+}
+
+@ApiTags('Users')
+@ApiBearerAuth()
+@Controller('v1/users')
+@UseFilters(ProfilePictureExceptionFilter)
+export class UsersMeProfileController {
+  constructor(private readonly usersService: UsersService) {}
+
+  private resolveCorrelationId(
+    rawHeader: string | string[] | undefined,
+    res: Response,
+  ): string {
+    const candidate = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+    const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+    const correlationId = trimmed.length > 0 ? trimmed : randomUUID();
+    res.setHeader('X-Correlation-ID', correlationId);
+    return correlationId;
+  }
+
+  @Patch('me/profile-picture')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: memoryStorage(),
+      limits: {
+        fileSize: resolveProfilePictureMaxBytes() + 1,
+        files: 1,
+      },
+    }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({
+    summary: 'Upload or replace authenticated user profile picture',
+    description:
+      'Accepts a single JPEG, PNG, or WebP image (max 5 MB) in multipart form field "file", strips EXIF metadata, uploads to object storage, and updates the authenticated user profile.',
+  })
+  @ApiHeader({
+    name: 'X-Correlation-ID',
+    required: false,
+    description: 'Optional request correlation identifier',
+  })
+  @ApiBody({
+    required: true,
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'Image file (JPEG, PNG, or WebP, max 5 MB)',
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Profile picture updated successfully',
+    type: UpdateProfilePictureResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Missing, empty, oversized (>5 MB), multiple files, unsupported, or corrupted image file',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing, invalid, expired, or revoked access token',
+  })
+  @ApiResponse({ status: 404, description: 'User not found' })
+  @ApiResponse({ status: 409, description: 'Account is not ACTIVE' })
+  @ApiResponse({
+    status: 503,
+    description: 'Auth or object storage dependency unavailable',
+  })
+  async updateMyProfilePicture(
+    @Req() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Headers('x-correlation-id') rawCorrelationId?: string | string[],
+  ) {
+    const correlationId = this.resolveCorrelationId(rawCorrelationId, res);
+    const validatedImage = await validateAndSanitizeProfileImage(file);
+    return this.usersService.updateProfilePicture(
+      req.user!.sub,
+      validatedImage,
+      correlationId,
+    );
+  }
+}
