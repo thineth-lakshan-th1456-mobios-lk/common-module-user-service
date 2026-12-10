@@ -5,16 +5,22 @@ import { RevocationModule } from './common/auth/revocation.module';
 import { USER_ENTITIES } from './database/entities';
 import { AuthClientModule } from './common/auth/auth-client.module';
 import { DatabaseService } from './database/database.service';
+import { StorageModule } from './storage/storage.module';
 import { AccountPolicyConfig } from './config/account-policy.config';
+import { AccountVerificationConfig } from './config/account-verification.config';
+import { NotificationsModule } from './notifications/notifications.module';
 import { OutboxService } from './messaging/outbox/outbox.service';
 import { SagaTimeoutSweeper } from './messaging/saga/saga-timeout.sweeper';
 import { HealthController } from './controllers/health.controller';
 import { UsersLifecycleController } from './controllers/users-lifecycle.controller';
 import { UsersLifecycleService } from './services/users-lifecycle.service';
+import { UsersMeProfileController } from './controllers/users-me-profile.controller';
 import { UsersProfileController } from './controllers/users-profile.controller';
 import { UsersSagaController } from './controllers/users-saga.controller';
 import { UsersSearchController } from './controllers/users-search.controller';
+import { UsersVerificationController } from './controllers/users-verification.controller';
 import { UsersController } from './controllers/users.controller';
+import { AccountVerificationService } from './services/account-verification.service';
 import { UsersService } from './services/users.service';
 
 @Module({
@@ -22,6 +28,8 @@ import { UsersService } from './services/users.service';
     TypeOrmModule.forFeature(USER_ENTITIES),
     RevocationModule,
     AuthClientModule,
+    NotificationsModule,
+    StorageModule,
     ClientsModule.register([
       {
         name: 'AUTH_SERVICE',
@@ -46,13 +54,17 @@ import { UsersService } from './services/users.service';
   controllers: [
     HealthController,
     UsersController,
+    UsersMeProfileController,
     UsersProfileController,
     UsersSearchController,
+    UsersVerificationController,
     UsersLifecycleController,
     UsersSagaController,
   ],
   providers: [
     AccountPolicyConfig,
+    AccountVerificationConfig,
+    AccountVerificationService,
     UsersService,
     DatabaseService,
     OutboxService,
