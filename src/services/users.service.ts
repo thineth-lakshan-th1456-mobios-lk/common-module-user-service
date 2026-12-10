@@ -8,6 +8,7 @@ import {
   Logger,
   NotFoundException,
   OnModuleInit,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
@@ -34,6 +35,7 @@ import {
   ParsedSearchBody,
   ParsedSearchQuery,
 } from '../common/pipes/user-search.pipes';
+import { AccountVerificationService } from './account-verification.service';
 import { ValidatedProfileImage } from '../utils/image-validation.util';
 
 interface CreateCredentialsResponse {
@@ -142,6 +144,8 @@ export class UsersService implements OnModuleInit {
     private readonly outboxRepo: Repository<OutboxEntity>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
+    @Optional()
+    private readonly accountVerification?: AccountVerificationService,
   ) {}
 
   async onModuleInit() {
@@ -211,6 +215,17 @@ export class UsersService implements OnModuleInit {
       });
     }
 
+    const mobileNumber = dto.mobile_number?.trim() || null;
+    const registrationChannel: 'email' | 'mobile' =
+      dto.registrationChannel ?? (mobileNumber ? 'mobile' : 'email');
+    const preparedVerification =
+      this.accountVerification?.prepareRegistrationVerification({
+        userId,
+        email: normalizedEmail,
+        mobileNumber,
+        registrationChannel,
+      });
+
     try {
       const savedUser = await this.dataSource.transaction(async (manager) => {
         if (dto.simulateUserFailure) {
@@ -222,12 +237,28 @@ export class UsersService implements OnModuleInit {
           name: dto.name.trim(),
           email: normalizedEmail,
           credentialId: authResponse.credentialId,
+          mobileNumber,
           profileCompleted: true,
           profileCompletedAt: new Date(),
+          ...(preparedVerification?.fields ?? {}),
         });
 
         return manager.save(UserEntity, user);
       });
+
+      if (preparedVerification && this.accountVerification) {
+        try {
+          await this.accountVerification.dispatchPrepared(preparedVerification);
+        } catch (dispatchError) {
+          const msg =
+            dispatchError instanceof Error
+              ? dispatchError.message
+              : 'Unknown dispatch error';
+          this.logger.warn(
+            `Verification dispatch failed after registration for user=${savedUser.id}: ${msg}`,
+          );
+        }
+      }
 
       this.logger.log(`Registered user ${savedUser.id} (${savedUser.email})`);
 
@@ -309,6 +340,10 @@ export class UsersService implements OnModuleInit {
           message: `User already exists for ${normalizedEmail}`,
         };
       } else {
+        const oauthVerificationFields =
+          this.accountVerification?.prepareOAuthAutoVerification(
+            payload.provider,
+          ) ?? {};
         const saved = await manager.save(
           UserEntity,
           manager.create(UserEntity, {
@@ -318,6 +353,7 @@ export class UsersService implements OnModuleInit {
             credentialId,
             profileCompleted: false,
             profileCompletedAt: null,
+            ...oauthVerificationFields,
           }),
         );
 
