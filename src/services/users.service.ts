@@ -180,6 +180,8 @@ export class UsersService implements OnModuleInit {
   async register(dto: RegisterUserDto) {
     const userId = randomUUID();
     const normalizedEmail = dto.email.trim().toLowerCase();
+    const dob = dto.dob ? this.assertValidDob(dto.dob.trim()) : null;
+    const gender = dto.gender ?? null;
 
     this.logger.log(
       `Sending "create_credentials" RPC to auth-service for ${normalizedEmail}`,
@@ -240,6 +242,8 @@ export class UsersService implements OnModuleInit {
           email: normalizedEmail,
           credentialId: authResponse.credentialId,
           mobileNumber,
+          gender,
+          dob,
           profileCompleted: true,
           profileCompletedAt: new Date(),
           ...(preparedVerification?.fields ?? {}),
