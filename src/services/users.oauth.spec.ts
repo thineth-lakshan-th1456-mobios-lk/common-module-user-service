@@ -18,6 +18,7 @@ import {
   ProcessedMessageEntity,
   UserEntity,
 } from '../database/entities';
+import { OBJECT_STORAGE } from '../storage/object-storage.interface';
 import { UsersService } from './users.service';
 
 const JWT_ALGORITHM = 'RS256';
@@ -134,6 +135,10 @@ describe('UsersService OAuth & Profile Completion', () => {
         {
           provide: DatabaseService,
           useValue: { query: jest.fn(), withTransaction: jest.fn() },
+        },
+        {
+          provide: OBJECT_STORAGE,
+          useValue: {},
         },
         {
           provide: getRepositoryToken(UserEntity),

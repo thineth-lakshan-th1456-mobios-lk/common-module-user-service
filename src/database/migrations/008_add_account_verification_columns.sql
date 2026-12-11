@@ -1,0 +1,19 @@
+-- REQ-12: Configurable account verification (email, mobile OTP, and social OAuth auto-verification).
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS registration_channel TEXT NULL,
+  ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS mobile_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS mobile_verified_at TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS account_verified BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS account_verified_at TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS email_otp_hash TEXT NULL,
+  ADD COLUMN IF NOT EXISTS email_otp_expires_at TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS email_otp_attempts INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS email_otp_resend_count INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS email_otp_last_sent_at TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS mobile_otp_hash TEXT NULL,
+  ADD COLUMN IF NOT EXISTS mobile_otp_expires_at TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS mobile_otp_attempts INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS mobile_otp_resend_count INT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS mobile_otp_last_sent_at TIMESTAMPTZ NULL;
