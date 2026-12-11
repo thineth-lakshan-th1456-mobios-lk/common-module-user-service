@@ -107,7 +107,7 @@ export class UsersLifecycleController {
     });
   }
 
-  @Post(':userId/active')
+  @Post(':userId/activate')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(JwtAuthGuard)
   @AllowReactivationToken()
