@@ -18,6 +18,7 @@ import { UsersProfileController } from '../src/controllers/users-profile.control
 import { DatabaseService } from '../src/database/database.service';
 import { OutboxEntity, UserEntity } from '../src/database/entities';
 import { UsersService } from '../src/services/users.service';
+import { OBJECT_STORAGE } from '../src/storage/object-storage.interface';
 
 const JWT_ALGORITHM = 'RS256';
 const JWT_ISSUER = 'auth-service';
@@ -57,6 +58,23 @@ describe('REQ-17 GET /v1/users/me and GET /v1/users/:userId', () => {
       profilePictureUrl: 'http://localhost:9000/user-profile-pictures/users/id/avatar.webp',
       profilePictureKey: `users/${id}/avatar.webp`,
       profilePictureUpdatedAt: now,
+      registrationChannel: 'email',
+      emailVerified: true,
+      emailVerifiedAt: now,
+      mobileVerified: false,
+      mobileVerifiedAt: null,
+      accountVerified: true,
+      accountVerifiedAt: now,
+      emailOtpHash: null,
+      emailOtpExpiresAt: null,
+      emailOtpAttempts: 0,
+      emailOtpResendCount: 0,
+      emailOtpLastSentAt: null,
+      mobileOtpHash: null,
+      mobileOtpExpiresAt: null,
+      mobileOtpAttempts: 0,
+      mobileOtpResendCount: 0,
+      mobileOtpLastSentAt: null,
       status: 'ACTIVE',
       version: 1,
       deletedAt: null,
@@ -128,6 +146,10 @@ describe('REQ-17 GET /v1/users/me and GET /v1/users/:userId', () => {
         {
           provide: DatabaseService,
           useValue: { query: jest.fn(), withTransaction: jest.fn() },
+        },
+        {
+          provide: OBJECT_STORAGE,
+          useValue: {},
         },
         {
           provide: getRepositoryToken(UserEntity),
