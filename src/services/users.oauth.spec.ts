@@ -7,7 +7,10 @@ import * as request from 'supertest';
 import { IntrospectionService } from '../common/auth/introspection.service';
 import { JwksService } from '../common/auth/jwks.service';
 import { RevocationService } from '../common/auth/revocation.service';
+import { AdminOrInternalGuard } from '../common/guards/admin-or-internal.guard';
+import { InternalServiceGuard } from '../common/guards/internal-service.guard';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { PermissionsGuard } from '../common/guards/permissions.guard';
 import { UsersProfileController } from '../controllers/users-profile.controller';
 import { DatabaseService } from '../database/database.service';
 import {
@@ -110,7 +113,10 @@ describe('UsersService OAuth & Profile Completion', () => {
       controllers: [UsersProfileController],
       providers: [
         UsersService,
+        InternalServiceGuard,
         JwtAuthGuard,
+        PermissionsGuard,
+        AdminOrInternalGuard,
         {
           provide: JwksService,
           useValue: { getPublicKey: jest.fn().mockResolvedValue(publicKey) },

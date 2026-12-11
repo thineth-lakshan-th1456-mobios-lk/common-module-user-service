@@ -4,6 +4,10 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { RevocationModule } from './common/auth/revocation.module';
 import { USER_ENTITIES } from './database/entities';
 import { AuthClientModule } from './common/auth/auth-client.module';
+import { AdminOrInternalGuard } from './common/guards/admin-or-internal.guard';
+import { InternalServiceGuard } from './common/guards/internal-service.guard';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { PermissionsGuard } from './common/guards/permissions.guard';
 import { DatabaseService } from './database/database.service';
 import { AccountPolicyConfig } from './config/account-policy.config';
 import { OutboxService } from './messaging/outbox/outbox.service';
@@ -58,6 +62,10 @@ import { UsersService } from './services/users.service';
     OutboxService,
     UsersLifecycleService,
     SagaTimeoutSweeper,
+    InternalServiceGuard,
+    JwtAuthGuard,
+    PermissionsGuard,
+    AdminOrInternalGuard,
   ],
   exports: [AccountPolicyConfig],
 })

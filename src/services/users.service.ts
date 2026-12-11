@@ -13,6 +13,7 @@ import {
 import { ClientProxy } from '@nestjs/microservices';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
+import { posix } from 'path';
 import { firstValueFrom, timeout } from 'rxjs';
 import { DataSource, Not, Repository } from 'typeorm';
 import { AuthenticatedPrincipal } from '../common/guards/jwt-auth.guard';
@@ -26,6 +27,7 @@ import {
 import { CompleteProfileDto } from '../dto/complete-profile.dto';
 import { RegisterUserDto } from '../dto/register-user.dto';
 import { ResponseField, SortField } from '../dto/search-users.dto';
+import { UserProfileDataDto } from '../dto/user-profile.dto';
 import {
   ParsedSearchBody,
   ParsedSearchQuery,
@@ -401,6 +403,53 @@ export class UsersService implements OnModuleInit {
     }
 
     return this.entityToProfileDto(user);
+  }
+
+  /**
+   * Retrieves the full public user profile (including profilePictureKey / profilePictureName,
+   * never exposing profilePictureUrl or sensitive internal fields).
+   */
+  async getProfileDetails(
+    userId: string,
+    options?: { excludeDeleted?: boolean },
+  ): Promise<UserProfileDataDto> {
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    if (!user || (options?.excludeDeleted && user.status === 'DELETED')) {
+      throw new ApiErrorException(
+        HttpStatus.NOT_FOUND,
+        'USER_NOT_FOUND',
+        'User profile not found',
+      );
+    }
+
+    const rawKey = user.profilePictureKey?.trim() || null;
+    const profilePictureName = rawKey ? posix.basename(rawKey) || null : null;
+
+    return {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      credentialId: user.credentialId,
+      phone: user.phone ?? null,
+      gender: user.gender ?? null,
+      dob: user.dob ?? null,
+      mobileNumber: user.mobileNumber ?? null,
+      status: user.status,
+      profileCompleted: user.profileCompleted,
+      profileCompletedAt: user.profileCompletedAt
+        ? new Date(user.profileCompletedAt).toISOString()
+        : null,
+      profilePictureKey: rawKey,
+      profilePictureName,
+      createdAt:
+        typeof user.createdAt === 'string'
+          ? user.createdAt
+          : new Date(user.createdAt).toISOString(),
+      updatedAt:
+        typeof user.updatedAt === 'string'
+          ? user.updatedAt
+          : new Date(user.updatedAt).toISOString(),
+    };
   }
 
   private entityToProfileDto(entity: UserEntity): UserProfileDto {

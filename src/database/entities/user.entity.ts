@@ -44,6 +44,19 @@ export class UserEntity {
   })
   profileCompletedAt!: Date | null;
 
+  @Column({ name: 'profile_picture_url', type: 'text', nullable: true })
+  profilePictureUrl!: string | null;
+
+  @Column({ name: 'profile_picture_key', type: 'text', nullable: true })
+  profilePictureKey!: string | null;
+
+  @Column({
+    name: 'profile_picture_updated_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  profilePictureUpdatedAt!: Date | null;
+
   @Column({ type: 'text', default: 'ACTIVE' })
   status!: string;
 
