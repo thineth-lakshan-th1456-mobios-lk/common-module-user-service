@@ -1,3 +1,5 @@
+import type { Readable } from 'stream';
+
 export const OBJECT_STORAGE = 'OBJECT_STORAGE';
 
 export interface UploadObjectInput {
@@ -16,8 +18,17 @@ export interface UploadObjectResult {
   size: number;
 }
 
+export interface GetObjectResult {
+  key: string;
+  body: Readable;
+  contentType: string;
+  contentLength?: number;
+  etag?: string;
+}
+
 export interface ObjectStoragePort {
   uploadObject(input: UploadObjectInput): Promise<UploadObjectResult>;
+  getObject(key: string): Promise<GetObjectResult>;
   deleteObject(key: string): Promise<void>;
   getPublicUrl(key: string): string;
 }

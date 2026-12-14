@@ -200,6 +200,7 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
     };
     storageMock = {
       uploadObject: jest.fn(),
+      getObject: jest.fn(),
       deleteObject: jest.fn(),
       getPublicUrl: jest.fn(
         (key: string) => `http://localhost:9000/user-profile-pictures/${key}`,
@@ -346,7 +347,7 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
     expect(res.body.data.userId).toBe(authUserId);
     const uploadedKey = storageMock.uploadObject.mock.calls[0][0].key;
     expect(uploadedKey).toMatch(
-      new RegExp(`^users/${authUserId}/[0-9a-f-]+\\.jpg$`),
+      new RegExp(`^user-profile-pictures/${authUserId}/[0-9a-f-]+\\.jpg$`),
     );
     expect(uploadedKey).not.toContain('evil-name');
     expect(storageMock.deleteObject).not.toHaveBeenCalled();

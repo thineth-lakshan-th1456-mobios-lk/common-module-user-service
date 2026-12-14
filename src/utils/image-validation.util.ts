@@ -218,3 +218,42 @@ export async function validateAndSanitizeProfileImage(
     throw validationError('Invalid or corrupted image file');
   }
 }
+
+const ALLOWED_PROFILE_PICTURE_FILENAME_REGEX =
+  /^[A-Za-z0-9][A-Za-z0-9._-]*\.(jpg|jpeg|png|webp)$/i;
+const MAX_PROFILE_PICTURE_FILENAME_LENGTH = 128;
+
+export function validateProfilePictureFilename(rawFilename: string): string {
+  if (typeof rawFilename !== 'string') {
+    throw validationError('Invalid profile picture filename');
+  }
+
+  const trimmed = rawFilename.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAX_PROFILE_PICTURE_FILENAME_LENGTH
+  ) {
+    throw validationError('Invalid profile picture filename');
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (
+    trimmed.includes('\0') ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('..') ||
+    lower.includes('%2f') ||
+    lower.includes('%5c') ||
+    lower.includes('%2e%2e')
+  ) {
+    throw validationError('Invalid profile picture filename');
+  }
+
+  if (!ALLOWED_PROFILE_PICTURE_FILENAME_REGEX.test(trimmed)) {
+    throw validationError(
+      'Invalid profile picture filename. Allowed extensions: .jpg, .jpeg, .png, .webp',
+    );
+  }
+
+  return trimmed;
+}
