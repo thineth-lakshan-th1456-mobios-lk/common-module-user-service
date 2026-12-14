@@ -108,7 +108,7 @@ export class UsersMeProfileController {
   @ApiOperation({
     summary: 'Upload or replace authenticated user profile picture',
     description:
-      'Accepts a single JPEG, PNG, or WebP image (max 5 MB) in multipart form field "file", strips EXIF metadata, uploads to object storage, and updates the authenticated user profile.',
+      'Accepts a single JPEG, PNG, WebP, GIF, TIFF, or AVIF image (max 5 MB) in multipart form field "file", strips EXIF metadata, flattens transparency, converts to JPEG, uploads to object storage, and updates the authenticated user profile.',
   })
   @ApiHeader({
     name: 'X-Correlation-ID',

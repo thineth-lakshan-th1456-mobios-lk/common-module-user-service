@@ -38,14 +38,7 @@ export class UserProfileDataDto {
   profileCompletedAt!: string | null;
 
   @ApiPropertyOptional({
-    description: 'Stored object storage key for the user profile picture',
-    example: 'users/550e8400-e29b-41d4-a716-446655440000/avatar.webp',
-    nullable: true,
-  })
-  profilePictureKey!: string | null;
-
-  @ApiPropertyOptional({
-    description: 'Filename derived from profilePictureKey',
+    description: 'Stored filename for the user profile picture',
     example: 'avatar.webp',
     nullable: true,
   })

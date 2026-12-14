@@ -29,7 +29,7 @@ const sharp =
   typeof sharpModule === 'function' ? sharpModule : sharpModule.default;
 
 async function createSampleImage(
-  format: 'jpeg' | 'png' | 'webp',
+  format: 'jpeg' | 'png' | 'webp' | 'gif' | 'tiff' | 'avif',
   width = 16,
   height = 16,
 ): Promise<Buffer> {
@@ -48,7 +48,16 @@ async function createSampleImage(
   if (format === 'png') {
     return base.png().toBuffer();
   }
-  return base.webp().toBuffer();
+  if (format === 'webp') {
+    return base.webp().toBuffer();
+  }
+  if (format === 'gif') {
+    return base.gif().toBuffer();
+  }
+  if (format === 'tiff') {
+    return base.tiff().toBuffer();
+  }
+  return base.avif().toBuffer();
 }
 
 function toMulterFile(
@@ -82,24 +91,77 @@ describe('REQ-11 Image Validation Utility', () => {
     }
   });
 
-  it('accepts valid JPEG, PNG, and WebP images with safe output format and extension', async () => {
-    const jpeg = await validateAndSanitizeProfileImage(
-      toMulterFile(await createSampleImage('jpeg'), 'image/jpeg', 'photo.jpeg'),
-    );
-    expect(jpeg.contentType).toBe('image/jpeg');
-    expect(jpeg.extension).toBe('jpg');
+  it('accepts JPEG, PNG, WebP, GIF, TIFF, and AVIF and converts all to JPEG (.jpg)', async () => {
+    const cases: Array<[Parameters<typeof createSampleImage>[0], string, string]> = [
+      ['jpeg', 'image/jpeg', 'photo.jpeg'],
+      ['png', 'image/png', 'photo.png'],
+      ['webp', 'image/webp', 'photo.webp'],
+      ['gif', 'image/gif', 'anim.gif'],
+      ['tiff', 'image/tiff', 'scan.tiff'],
+      ['avif', 'image/avif', 'modern.avif'],
+    ];
 
-    const png = await validateAndSanitizeProfileImage(
-      toMulterFile(await createSampleImage('png'), 'image/png', 'photo.png'),
-    );
-    expect(png.contentType).toBe('image/png');
-    expect(png.extension).toBe('png');
+    for (const [format, mime, filename] of cases) {
+      const sanitized = await validateAndSanitizeProfileImage(
+        toMulterFile(await createSampleImage(format), mime, filename),
+      );
+      expect(sanitized.contentType).toBe('image/jpeg');
+      expect(sanitized.extension).toBe('jpg');
+      const meta = await sharp(sanitized.buffer).metadata();
+      expect(meta.format).toBe('jpeg');
+      expect(meta.pages ?? 1).toBe(1);
+    }
+  });
 
-    const webp = await validateAndSanitizeProfileImage(
-      toMulterFile(await createSampleImage('webp'), 'image/webp', 'photo.webp'),
+  it('flattens transparent PNG background to white before JPEG conversion', async () => {
+    const transparentPng = await sharp({
+      create: {
+        width: 16,
+        height: 16,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const sanitized = await validateAndSanitizeProfileImage(
+      toMulterFile(transparentPng, 'image/png', 'transparent.png'),
     );
-    expect(webp.contentType).toBe('image/webp');
-    expect(webp.extension).toBe('webp');
+    expect(sanitized.contentType).toBe('image/jpeg');
+    expect(sanitized.extension).toBe('jpg');
+
+    const { data, info } = await sharp(sanitized.buffer)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect(info.channels).toBe(3);
+    // White background (allow minor JPEG quantization tolerance)
+    expect(data[0]).toBeGreaterThanOrEqual(250);
+    expect(data[1]).toBeGreaterThanOrEqual(250);
+    expect(data[2]).toBeGreaterThanOrEqual(250);
+  });
+
+  it('extracts first frame only from multi-frame animated GIF', async () => {
+    // Create a 2-page vertical-join GIF via raw.pageHeight
+    const twoFrameRaw = Buffer.concat([
+      Buffer.alloc(16 * 16 * 3, 200),
+      Buffer.alloc(16 * 16 * 3, 10),
+    ]);
+    const multiFrameGif = await sharp(twoFrameRaw, {
+      raw: { width: 16, height: 32, channels: 3, pageHeight: 16 } as never,
+    })
+      .gif()
+      .toBuffer();
+
+    expect((await sharp(multiFrameGif).metadata()).pages).toBe(2);
+
+    const sanitized = await validateAndSanitizeProfileImage(
+      toMulterFile(multiFrameGif, 'image/gif', 'animated.gif'),
+    );
+    const outMeta = await sharp(sanitized.buffer).metadata();
+    expect(outMeta.format).toBe('jpeg');
+    expect(outMeta.width).toBe(16);
+    expect(outMeta.height).toBe(16);
   });
 
   it('strips EXIF/GPS metadata from uploaded images', async () => {
@@ -146,6 +208,22 @@ describe('REQ-11 Image Validation Utility', () => {
     await expect(
       validateAndSanitizeProfileImage(
         toMulterFile(Buffer.from('%PDF-1.4'), 'application/pdf', 'doc.pdf'),
+      ),
+    ).rejects.toThrow('Unsupported image MIME type');
+
+    await expect(
+      validateAndSanitizeProfileImage(
+        toMulterFile(
+          Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+          'image/svg+xml',
+          'vector.svg',
+        ),
+      ),
+    ).rejects.toThrow('Unsupported image MIME type');
+
+    await expect(
+      validateAndSanitizeProfileImage(
+        toMulterFile(Buffer.from('BM\x00\x00\x00\x00'), 'image/bmp', 'img.bmp'),
       ),
     ).rejects.toThrow('Unsupported image MIME type');
 
@@ -345,11 +423,17 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.userId).toBe(authUserId);
+    expect(res.body.data.profile_picture_url).toBeDefined();
+    expect(res.body.data.profile_picture_updated_at).toBeDefined();
+    expect(res.body.data.profile_picture_key).toBeUndefined();
     const uploadedKey = storageMock.uploadObject.mock.calls[0][0].key;
     expect(uploadedKey).toMatch(
       new RegExp(`^user-profile-pictures/${authUserId}/[0-9a-f-]+\\.jpg$`),
     );
     expect(uploadedKey).not.toContain('evil-name');
+    expect(storageMock.uploadObject.mock.calls[0][0].contentType).toBe(
+      'image/jpeg',
+    );
     expect(storageMock.deleteObject).not.toHaveBeenCalled();
   });
 
@@ -408,9 +492,9 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
 
   it('rejects nonexistent and inactive users before uploading to storage', async () => {
     const validated: ValidatedProfileImage = {
-      buffer: await createSampleImage('png'),
-      contentType: 'image/png',
-      extension: 'png',
+      buffer: await createSampleImage('jpeg'),
+      contentType: 'image/jpeg',
+      extension: 'jpg',
       width: 16,
       height: 16,
       size: 64,
@@ -464,9 +548,9 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
 
   it('returns success if previous-object deletion fails after DB commit', async () => {
     const validated: ValidatedProfileImage = {
-      buffer: await createSampleImage('png'),
-      contentType: 'image/png',
-      extension: 'png',
+      buffer: await createSampleImage('jpeg'),
+      contentType: 'image/jpeg',
+      extension: 'jpg',
       width: 16,
       height: 16,
       size: 64,
@@ -522,9 +606,9 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
       size: 64,
     };
     const validated2: ValidatedProfileImage = {
-      buffer: await createSampleImage('webp'),
-      contentType: 'image/webp',
-      extension: 'webp',
+      buffer: await createSampleImage('jpeg'),
+      contentType: 'image/jpeg',
+      extension: 'jpg',
       width: 16,
       height: 16,
       size: 64,
@@ -586,10 +670,12 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
 
     expect(res1.success).toBe(true);
     expect(res2.success).toBe(true);
-    expect(storedKey).toBe(res2.data.profile_picture_key);
+    expect((res1.data as Record<string, unknown>).profile_picture_key).toBeUndefined();
+    expect((res2.data as Record<string, unknown>).profile_picture_key).toBeUndefined();
+    const firstUploadedKey = storageMock.uploadObject.mock.calls[0][0].key;
+    const secondUploadedKey = storageMock.uploadObject.mock.calls[1][0].key;
+    expect(storedKey).toBe(secondUploadedKey);
     expect(storageMock.deleteObject).toHaveBeenCalledTimes(1);
-    expect(storageMock.deleteObject).toHaveBeenCalledWith(
-      res1.data.profile_picture_key,
-    );
+    expect(storageMock.deleteObject).toHaveBeenCalledWith(firstUploadedKey);
   });
 });

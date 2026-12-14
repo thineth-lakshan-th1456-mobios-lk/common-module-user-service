@@ -516,8 +516,8 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
-   * Retrieves the full public user profile (including profilePictureKey / profilePictureName,
-   * never exposing profilePictureUrl or sensitive internal fields).
+   * Retrieves the full public user profile (including profilePictureName,
+   * never exposing profilePictureKey, profilePictureUrl, or sensitive internal fields).
    */
   async getProfileDetails(
     userId: string,
@@ -549,7 +549,6 @@ export class UsersService implements OnModuleInit {
       profileCompletedAt: user.profileCompletedAt
         ? new Date(user.profileCompletedAt).toISOString()
         : null,
-      profilePictureKey: rawKey,
       profilePictureName,
       createdAt:
         typeof user.createdAt === 'string'
@@ -1185,7 +1184,6 @@ export class UsersService implements OnModuleInit {
       data: {
         userId: updatedRow.id,
         profile_picture_url: updatedRow.profile_picture_url,
-        profile_picture_key: updatedRow.profile_picture_key,
         profile_picture_updated_at: this.toIsoString(
           updatedRow.profile_picture_updated_at,
         ),
