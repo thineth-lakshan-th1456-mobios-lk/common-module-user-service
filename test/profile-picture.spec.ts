@@ -345,6 +345,9 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
     expect(res.status).toBe(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.userId).toBe(authUserId);
+    expect(res.body.data.profile_picture_url).toBeDefined();
+    expect(res.body.data.profile_picture_updated_at).toBeDefined();
+    expect(res.body.data.profile_picture_key).toBeUndefined();
     const uploadedKey = storageMock.uploadObject.mock.calls[0][0].key;
     expect(uploadedKey).toMatch(
       new RegExp(`^user-profile-pictures/${authUserId}/[0-9a-f-]+\\.jpg$`),
@@ -586,10 +589,12 @@ describe('REQ-11 PATCH /v1/users/me/profile-picture (Controller & Service)', () 
 
     expect(res1.success).toBe(true);
     expect(res2.success).toBe(true);
-    expect(storedKey).toBe(res2.data.profile_picture_key);
+    expect((res1.data as Record<string, unknown>).profile_picture_key).toBeUndefined();
+    expect((res2.data as Record<string, unknown>).profile_picture_key).toBeUndefined();
+    const firstUploadedKey = storageMock.uploadObject.mock.calls[0][0].key;
+    const secondUploadedKey = storageMock.uploadObject.mock.calls[1][0].key;
+    expect(storedKey).toBe(secondUploadedKey);
     expect(storageMock.deleteObject).toHaveBeenCalledTimes(1);
-    expect(storageMock.deleteObject).toHaveBeenCalledWith(
-      res1.data.profile_picture_key,
-    );
+    expect(storageMock.deleteObject).toHaveBeenCalledWith(firstUploadedKey);
   });
 });
