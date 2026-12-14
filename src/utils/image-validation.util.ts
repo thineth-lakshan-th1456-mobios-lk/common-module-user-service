@@ -13,13 +13,20 @@ export const MAX_PROFILE_IMAGE_WIDTH = 4096;
 export const MAX_PROFILE_IMAGE_HEIGHT = 4096;
 export const MAX_PROFILE_IMAGE_PIXELS = 16_777_216;
 
-export type AllowedImageMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
-export type SafeImageExtension = 'jpg' | 'png' | 'webp';
+export type AllowedImageMimeType =
+  | 'image/jpeg'
+  | 'image/png'
+  | 'image/webp'
+  | 'image/gif'
+  | 'image/tiff'
+  | 'image/avif';
+export type SafeImageExtension = 'jpg';
+export const PROFILE_PICTURE_JPEG_QUALITY = 85;
 
 export interface ValidatedProfileImage {
   buffer: Buffer;
-  contentType: AllowedImageMimeType;
-  extension: SafeImageExtension;
+  contentType: 'image/jpeg';
+  extension: 'jpg';
   width: number;
   height: number;
   size: number;
@@ -27,25 +34,40 @@ export interface ValidatedProfileImage {
 
 interface ImageFormatSpec {
   mimeType: AllowedImageMimeType;
-  extension: SafeImageExtension;
-  sharpFormat: 'jpeg' | 'png' | 'webp';
+  sharpFormat: 'jpeg' | 'png' | 'webp' | 'gif' | 'tiff' | 'heif';
 }
+
+const MIME_ALIASES: Record<string, AllowedImageMimeType> = {
+  'image/jpg': 'image/jpeg',
+  'image/pjpeg': 'image/jpeg',
+  'image/x-png': 'image/png',
+  'image/x-tiff': 'image/tiff',
+};
 
 const FORMAT_SPECS: Record<AllowedImageMimeType, ImageFormatSpec> = {
   'image/jpeg': {
     mimeType: 'image/jpeg',
-    extension: 'jpg',
     sharpFormat: 'jpeg',
   },
   'image/png': {
     mimeType: 'image/png',
-    extension: 'png',
     sharpFormat: 'png',
   },
   'image/webp': {
     mimeType: 'image/webp',
-    extension: 'webp',
     sharpFormat: 'webp',
+  },
+  'image/gif': {
+    mimeType: 'image/gif',
+    sharpFormat: 'gif',
+  },
+  'image/tiff': {
+    mimeType: 'image/tiff',
+    sharpFormat: 'tiff',
+  },
+  'image/avif': {
+    mimeType: 'image/avif',
+    sharpFormat: 'heif',
   },
 };
 
@@ -95,6 +117,42 @@ export function detectImageMimeFromMagicBytes(
     return 'image/webp';
   }
 
+  if (buffer.length >= 6) {
+    const gifHeader = buffer.subarray(0, 6).toString('ascii');
+    if (gifHeader === 'GIF87a' || gifHeader === 'GIF89a') {
+      return 'image/gif';
+    }
+  }
+
+  if (
+    buffer.length >= 4 &&
+    ((buffer[0] === 0x49 &&
+      buffer[1] === 0x49 &&
+      buffer[2] === 0x2a &&
+      buffer[3] === 0x00) ||
+      (buffer[0] === 0x4d &&
+        buffer[1] === 0x4d &&
+        buffer[2] === 0x00 &&
+        buffer[3] === 0x2a))
+  ) {
+    return 'image/tiff';
+  }
+
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(4, 8).toString('ascii') === 'ftyp'
+  ) {
+    const boxSize = buffer.readUInt32BE(0);
+    const ftypEnd = Math.min(
+      buffer.length,
+      boxSize >= 12 ? boxSize : buffer.length,
+    );
+    const ftypBrands = buffer.subarray(8, ftypEnd).toString('ascii');
+    if (ftypBrands.includes('avif') || ftypBrands.includes('avis')) {
+      return 'image/avif';
+    }
+  }
+
   return null;
 }
 
@@ -139,13 +197,14 @@ export async function validateAndSanitizeProfileImage(
     );
   }
 
-  const declaredMime = (file.mimetype || '')
+  const rawDeclaredMime = (file.mimetype || '')
     .split(';')[0]
     .trim()
     .toLowerCase();
+  const declaredMime = MIME_ALIASES[rawDeclaredMime] ?? rawDeclaredMime;
   if (!Object.prototype.hasOwnProperty.call(FORMAT_SPECS, declaredMime)) {
     throw validationError(
-      'Unsupported image MIME type. Allowed types: image/jpeg, image/png, image/webp',
+      'Unsupported image MIME type. Allowed types: image/jpeg, image/png, image/webp, image/gif, image/tiff, image/avif',
     );
   }
 
@@ -153,7 +212,7 @@ export async function validateAndSanitizeProfileImage(
   const detectedMime = detectImageMimeFromMagicBytes(file.buffer);
   if (!detectedMime || detectedMime !== spec.mimeType) {
     throw validationError(
-      'Uploaded file signature does not match an allowed JPEG, PNG, or WebP image',
+      'Uploaded file signature does not match an allowed JPEG, PNG, WebP, GIF, TIFF, or AVIF image',
     );
   }
 
@@ -161,6 +220,7 @@ export async function validateAndSanitizeProfileImage(
     const pipeline = sharp(file.buffer, {
       failOn: 'error',
       limitInputPixels: MAX_PROFILE_IMAGE_PIXELS,
+      pages: 1,
     });
     const metadata = await pipeline.metadata();
 
@@ -184,20 +244,17 @@ export async function validateAndSanitizeProfileImage(
       );
     }
 
-    // Re-encode without .withMetadata() to strip EXIF, GPS, XMP, and IPTC metadata.
-    const oriented = sharp(file.buffer, {
+    // Decode first frame, apply EXIF orientation, flatten alpha onto white,
+    // convert to JPEG, and strip EXIF/GPS/XMP/IPTC metadata (no .withMetadata()).
+    const sanitizedBuffer = await sharp(file.buffer, {
       failOn: 'error',
       limitInputPixels: MAX_PROFILE_IMAGE_PIXELS,
-    }).rotate();
-
-    let sanitizedBuffer: Buffer;
-    if (spec.sharpFormat === 'jpeg') {
-      sanitizedBuffer = await oriented.jpeg({ quality: 90 }).toBuffer();
-    } else if (spec.sharpFormat === 'png') {
-      sanitizedBuffer = await oriented.png().toBuffer();
-    } else {
-      sanitizedBuffer = await oriented.webp({ quality: 90 }).toBuffer();
-    }
+      pages: 1,
+    })
+      .rotate()
+      .flatten({ background: { r: 255, g: 255, b: 255 } })
+      .jpeg({ quality: PROFILE_PICTURE_JPEG_QUALITY })
+      .toBuffer();
 
     if (sanitizedBuffer.length === 0 || sanitizedBuffer.length > maxBytes) {
       throw validationError('Processed image exceeds maximum allowed size');
@@ -205,8 +262,8 @@ export async function validateAndSanitizeProfileImage(
 
     return {
       buffer: sanitizedBuffer,
-      contentType: spec.mimeType,
-      extension: spec.extension,
+      contentType: 'image/jpeg',
+      extension: 'jpg',
       width,
       height,
       size: sanitizedBuffer.length,
