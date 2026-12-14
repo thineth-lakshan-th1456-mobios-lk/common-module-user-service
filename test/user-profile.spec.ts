@@ -202,7 +202,7 @@ describe('REQ-17 GET /v1/users/me and GET /v1/users/:userId', () => {
   });
 
   describe('GET /v1/users/me', () => {
-    it('returns authenticated user profile with profilePictureKey and derived profilePictureName (and omits profilePictureUrl)', async () => {
+    it('returns authenticated user profile with profilePictureName and omits internal profilePictureKey / profilePictureUrl', async () => {
       const user = makeUser();
       usersStore.set(user.id, user);
       const token = await signToken({ sub: user.id, permissions: [] });
@@ -216,13 +216,13 @@ describe('REQ-17 GET /v1/users/me and GET /v1/users/:userId', () => {
       expect(res.headers['x-correlation-id']).toBe('corr-me-1');
       expect(res.body.status).toBe('success');
       expect(res.body.data.id).toBe(user.id);
-      expect(res.body.data.profilePictureKey).toBe(user.profilePictureKey);
+      expect(res.body.data.profilePictureKey).toBeUndefined();
       expect(res.body.data.profilePictureName).toBe('avatar.webp');
       expect(res.body.data.profilePictureUrl).toBeUndefined();
       expect(res.body.data.passwordHash).toBeUndefined();
     });
 
-    it('returns null for profilePictureKey and profilePictureName when no profile picture exists', async () => {
+    it('returns null for profilePictureName (and omits profilePictureKey) when no profile picture exists', async () => {
       const user = makeUser({
         profilePictureKey: null,
         profilePictureUrl: null,
@@ -236,7 +236,7 @@ describe('REQ-17 GET /v1/users/me and GET /v1/users/:userId', () => {
         .set('Authorization', `Bearer ${token}`)
         .expect(200);
 
-      expect(res.body.data.profilePictureKey).toBeNull();
+      expect(res.body.data.profilePictureKey).toBeUndefined();
       expect(res.body.data.profilePictureName).toBeNull();
     });
 
