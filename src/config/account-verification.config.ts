@@ -104,7 +104,9 @@ export class AccountVerificationConfig {
 
     const unique: VerificationChannel[] = [];
     for (const part of parts) {
-      if (!(ALLOWED_VERIFICATION_CHANNELS as readonly string[]).includes(part)) {
+      if (
+        !(ALLOWED_VERIFICATION_CHANNELS as readonly string[]).includes(part)
+      ) {
         throw new Error(
           `Invalid AUTH_ACCOUNT_VERIFICATION_TYPES value "${part}". Allowed: email, mobile, email,mobile`,
         );
@@ -128,7 +130,9 @@ export class AccountVerificationConfig {
     }
     const parsed = Number(rawValue.trim());
     if (!Number.isInteger(parsed) || parsed <= 0) {
-      throw new Error(`Invalid ${name} ("${rawValue}"). Expected positive integer.`);
+      throw new Error(
+        `Invalid ${name} ("${rawValue}"). Expected positive integer.`,
+      );
     }
     return parsed;
   }

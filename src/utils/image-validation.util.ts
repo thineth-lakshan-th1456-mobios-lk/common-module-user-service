@@ -3,8 +3,7 @@ import type sharpNamespace from 'sharp';
 import { ApiErrorException } from '../common/errors/api-error.exception';
 
 const sharpModule = require('sharp') as
-  | typeof sharpNamespace
-  | { default: typeof sharpNamespace };
+  typeof sharpNamespace | { default: typeof sharpNamespace };
 const sharp =
   typeof sharpModule === 'function' ? sharpModule : sharpModule.default;
 
@@ -197,6 +196,7 @@ export async function validateAndSanitizeProfileImage(
     );
   }
 
+  const declaredMime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
   const rawDeclaredMime = (file.mimetype || '')
     .split(';')[0]
     .trim()
@@ -225,7 +225,9 @@ export async function validateAndSanitizeProfileImage(
     const metadata = await pipeline.metadata();
 
     if (metadata.format !== spec.sharpFormat) {
-      throw validationError('Uploaded file content does not match image format');
+      throw validationError(
+        'Uploaded file content does not match image format',
+      );
     }
 
     const width = metadata.width ?? 0;

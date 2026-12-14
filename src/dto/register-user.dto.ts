@@ -65,7 +65,8 @@ export class RegisterUserDto {
   dob?: string;
 
   @ApiPropertyOptional({
-    description: 'Registration channel (defaults to email, or mobile when mobile_number is provided explicitly)',
+    description:
+      'Registration channel (defaults to email, or mobile when mobile_number is provided explicitly)',
     enum: ['email', 'mobile'],
     example: 'email',
   })

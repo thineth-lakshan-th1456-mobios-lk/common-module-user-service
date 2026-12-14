@@ -7,11 +7,15 @@ import {
 import * as amqp from 'amqplib';
 import { randomUUID } from 'crypto';
 import type { PoolClient } from 'pg';
+import type { EntityManager } from 'typeorm';
 import { DatabaseService } from '../../database/database.service';
+import { OutboxEntity } from '../../database/entities/outbox.entity';
 
 export interface OutboxRow {
   id: string;
   event_type: string;
+  routing_target?: string;
+  routing_key?: string | null;
   payload: Record<string, unknown>;
   status: string;
   attempts: number;
@@ -28,15 +32,27 @@ export interface OutboxRow {
 
 export interface EnqueueUserOutboxParams {
   eventType: string;
+  routingTarget?: string;
+  routingKey?: string | null;
   payload: Record<string, unknown>;
   correlationId?: string | null;
   aggregateId?: string | null;
   maxAttempts?: number;
 }
 
-const AUTH_QUEUE_NAME = 'auth_queue';
-const AUTH_DLX_NAME = 'auth_dlx';
-const AUTH_DLQ_NAME = 'auth_dlq';
+export const AUTH_QUEUE_NAME = process.env.AUTH_RMQ_QUEUE || 'auth_queue';
+export const AUTH_DLX_NAME = 'auth_dlx';
+export const AUTH_DLQ_NAME = 'auth_dlq';
+export const NOTIFICATION_QUEUE_NAME =
+  process.env.NOTIFICATION_RMQ_QUEUE || 'notification_queue';
+export const NOTIFICATION_DLX_NAME =
+  process.env.NOTIFICATION_RMQ_DLX || 'notification_dlx';
+export const NOTIFICATION_DLQ_NAME =
+  process.env.NOTIFICATION_RMQ_DLQ || 'notification_dlq';
+
+export const USER_EMAIL_OTP_EVENT = 'user.verification.email_otp.v1';
+export const USER_MOBILE_OTP_EVENT = 'user.verification.mobile_otp.v1';
+export const USER_REGISTERED_EVENT = 'user.registered.v1';
 
 @Injectable()
 export class OutboxService implements OnModuleInit, OnModuleDestroy {
@@ -129,6 +145,29 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
+    await channel.assertExchange(NOTIFICATION_DLX_NAME, 'direct', {
+      durable: true,
+    });
+    await channel.assertQueue(NOTIFICATION_DLQ_NAME, {
+      durable: true,
+      arguments: {
+        'x-message-ttl':
+          Number(process.env.NOTIFICATION_DLQ_TTL_MS) || 86_400_000,
+      },
+    });
+    await channel.bindQueue(
+      NOTIFICATION_DLQ_NAME,
+      NOTIFICATION_DLX_NAME,
+      NOTIFICATION_DLQ_NAME,
+    );
+    await channel.assertQueue(NOTIFICATION_QUEUE_NAME, {
+      durable: true,
+      arguments: {
+        'x-dead-letter-exchange': NOTIFICATION_DLX_NAME,
+        'x-dead-letter-routing-key': NOTIFICATION_DLQ_NAME,
+      },
+    });
+
     this.connection = conn;
     this.confirmChannel = channel;
     return channel;
@@ -144,19 +183,51 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
     const id = randomUUID();
     const maxAttempts =
       params.maxAttempts ?? (Number(process.env.OUTBOX_MAX_ATTEMPTS) || 5);
+    const routingTarget = params.routingTarget || `queue:${AUTH_QUEUE_NAME}`;
 
     await client.query(
-      `INSERT INTO outbox (id, event_type, payload, status, attempts, max_attempts, next_retry_at, correlation_id, aggregate_id)
-       VALUES ($1, $2, $3::jsonb, 'PENDING', 0, $4, NOW(), $5, $6)`,
+      `INSERT INTO outbox (id, event_type, routing_target, routing_key, payload, status, attempts, max_attempts, next_retry_at, correlation_id, aggregate_id)
+       VALUES ($1, $2, $3, $4, $5::jsonb, 'PENDING', 0, $6, NOW(), $7, $8)`,
       [
         id,
         params.eventType,
+        routingTarget,
+        params.routingKey ?? null,
         JSON.stringify(params.payload),
         maxAttempts,
         params.correlationId ?? null,
         params.aggregateId ?? null,
       ],
     );
+    return id;
+  }
+
+  /**
+   * Enqueues an outbox message using a TypeORM EntityManager transaction.
+   */
+  async enqueueWithManager(
+    manager: EntityManager,
+    params: EnqueueUserOutboxParams,
+  ): Promise<string> {
+    const id = randomUUID();
+    const maxAttempts =
+      params.maxAttempts ?? (Number(process.env.OUTBOX_MAX_ATTEMPTS) || 5);
+    const routingTarget = params.routingTarget || `queue:${AUTH_QUEUE_NAME}`;
+
+    const entity = manager.create(OutboxEntity, {
+      id,
+      eventType: params.eventType,
+      routingTarget,
+      routingKey: params.routingKey ?? null,
+      payload: params.payload,
+      status: 'PENDING',
+      attempts: 0,
+      maxAttempts,
+      nextRetryAt: new Date(),
+      correlationId: params.correlationId ?? null,
+      aggregateId: params.aggregateId ?? null,
+    });
+    await manager.save(OutboxEntity, entity);
     return id;
   }
 
@@ -173,24 +244,38 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
       }),
     );
 
+    const options: amqp.Options.Publish = {
+      persistent: true,
+      contentType: 'application/json',
+      messageId: row.id,
+      correlationId: row.correlation_id ?? undefined,
+    };
+
+    const nestedPayload = row.payload?.payload as
+      Record<string, unknown> | undefined;
+    const rawExpiresAt = nestedPayload?.expiresAt ?? row.payload?.expiresAt;
+    if (typeof rawExpiresAt === 'string') {
+      const expiresAtMs = Date.parse(rawExpiresAt);
+      if (!Number.isNaN(expiresAtMs)) {
+        const remainingMs = Math.max(1000, expiresAtMs - Date.now());
+        options.expiration = String(remainingMs);
+      }
+    }
+
+    const routingTarget = row.routing_target || `queue:${AUTH_QUEUE_NAME}`;
+    if (!routingTarget.startsWith('queue:')) {
+      throw new Error(`Unsupported outbox routing_target: ${routingTarget}`);
+    }
+    const queueName = routingTarget.slice('queue:'.length);
+
     await new Promise<void>((resolve, reject) => {
-      channel.sendToQueue(
-        AUTH_QUEUE_NAME,
-        body,
-        {
-          persistent: true,
-          contentType: 'application/json',
-          messageId: row.id,
-          correlationId: row.correlation_id ?? undefined,
-        },
-        (err) => {
-          if (err) {
-            reject(err);
-          } else {
-            resolve();
-          }
-        },
-      );
+      channel.sendToQueue(queueName, body, options, (err) => {
+        if (err) {
+          reject(err);
+        } else {
+          resolve();
+        }
+      });
     });
     await channel.waitForConfirms();
   }
@@ -224,7 +309,7 @@ export class OutboxService implements OnModuleInit, OnModuleDestroy {
              lease_owner = $2
          FROM due
          WHERE o.id = due.id
-         RETURNING o.id, o.event_type, o.payload, o.status, o.attempts, o.max_attempts, o.next_retry_at, o.correlation_id, o.aggregate_id, o.leased_until, o.lease_owner`,
+         RETURNING o.id, o.event_type, o.routing_target, o.routing_key, o.payload, o.status, o.attempts, o.max_attempts, o.next_retry_at, o.correlation_id, o.aggregate_id, o.leased_until, o.lease_owner`,
         [this.leaseSeconds, this.leaseOwner],
       );
       return res.rows;

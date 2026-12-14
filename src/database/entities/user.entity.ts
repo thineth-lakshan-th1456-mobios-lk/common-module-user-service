@@ -100,7 +100,11 @@ export class UserEntity {
   @Column({ name: 'mobile_otp_hash', type: 'text', nullable: true })
   mobileOtpHash!: string | null;
 
-  @Column({ name: 'mobile_otp_expires_at', type: 'timestamptz', nullable: true })
+  @Column({
+    name: 'mobile_otp_expires_at',
+    type: 'timestamptz',
+    nullable: true,
+  })
   mobileOtpExpiresAt!: Date | null;
 
   @Column({ name: 'mobile_otp_attempts', type: 'int', default: 0 })

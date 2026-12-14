@@ -1,29 +1,17 @@
 import { Module } from '@nestjs/common';
-import {
-  DevVerificationDeliveryAdapter,
-  isDevOtpCaptureEnabled,
-} from './dev-verification-delivery.adapter';
-import { DevVerificationOtpController } from './dev-verification-otp.controller';
-import { LoggingVerificationDeliveryAdapter } from './logging-verification-delivery.adapter';
+import { OutboxModule } from '../messaging/outbox/outbox.module';
+import { RabbitMqVerificationDeliveryAdapter } from './rabbitmq-verification-delivery.adapter';
 import { VERIFICATION_DELIVERY } from './verification-delivery.interface';
 
 @Module({
-  controllers: isDevOtpCaptureEnabled() ? [DevVerificationOtpController] : [],
+  imports: [OutboxModule],
   providers: [
-    LoggingVerificationDeliveryAdapter,
-    DevVerificationDeliveryAdapter,
+    RabbitMqVerificationDeliveryAdapter,
     {
       provide: VERIFICATION_DELIVERY,
-      useFactory: (
-        loggingAdapter: LoggingVerificationDeliveryAdapter,
-        devAdapter: DevVerificationDeliveryAdapter,
-      ) => (isDevOtpCaptureEnabled() ? devAdapter : loggingAdapter),
-      inject: [
-        LoggingVerificationDeliveryAdapter,
-        DevVerificationDeliveryAdapter,
-      ],
+      useExisting: RabbitMqVerificationDeliveryAdapter,
     },
   ],
-  exports: [VERIFICATION_DELIVERY, DevVerificationDeliveryAdapter],
+  exports: [VERIFICATION_DELIVERY, RabbitMqVerificationDeliveryAdapter],
 })
 export class NotificationsModule {}
