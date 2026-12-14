@@ -1,11 +1,15 @@
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
 import { HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
+import { posix } from 'path';
+import { Readable } from 'stream';
 import { ApiErrorException } from '../common/errors/api-error.exception';
 import {
+  GetObjectResult,
   ObjectStoragePort,
   UploadObjectInput,
   UploadObjectResult,
@@ -219,6 +223,110 @@ export class MinioStorageAdapter implements ObjectStoragePort {
         HttpStatus.SERVICE_UNAVAILABLE,
         'STORAGE_UNAVAILABLE',
         'Failed to upload object to storage',
+      );
+    }
+  }
+
+  private inferContentType(key: string): string {
+    const ext = posix.extname(key).toLowerCase();
+    if (ext === '.jpg' || ext === '.jpeg') {
+      return 'image/jpeg';
+    }
+    if (ext === '.png') {
+      return 'image/png';
+    }
+    if (ext === '.webp') {
+      return 'image/webp';
+    }
+    return 'application/octet-stream';
+  }
+
+  private async toNodeReadable(body: unknown): Promise<Readable> {
+    if (body instanceof Readable) {
+      return body;
+    }
+    if (
+      body &&
+      typeof body === 'object' &&
+      'transformToByteArray' in body &&
+      typeof (body as { transformToByteArray?: unknown }).transformToByteArray ===
+        'function'
+    ) {
+      const bytes = await (
+        body as { transformToByteArray: () => Promise<Uint8Array> }
+      ).transformToByteArray();
+      return Readable.from(Buffer.from(bytes));
+    }
+    throw new Error('Unsupported storage response body stream');
+  }
+
+  async getObject(key: string): Promise<GetObjectResult> {
+    const normalizedKey = this.normalizeObjectKey(key);
+
+    try {
+      const result = await this.client.send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: normalizedKey,
+        }),
+      );
+
+      if (!result?.Body) {
+        throw new ApiErrorException(
+          HttpStatus.NOT_FOUND,
+          'PROFILE_PICTURE_NOT_FOUND',
+          'Profile picture not found',
+        );
+      }
+
+      const body = await this.toNodeReadable(result.Body);
+      const contentType =
+        result.ContentType?.trim() || this.inferContentType(normalizedKey);
+      const contentLength =
+        typeof result.ContentLength === 'number' && result.ContentLength >= 0
+          ? result.ContentLength
+          : undefined;
+      const etag = result.ETag?.replace(/^"+|"+$/g, '') || undefined;
+
+      return {
+        key: normalizedKey,
+        body,
+        contentType,
+        contentLength,
+        etag,
+      };
+    } catch (error) {
+      if (error instanceof ApiErrorException) {
+        throw error;
+      }
+
+      const errObj = error as {
+        name?: string;
+        Code?: string;
+        $metadata?: { httpStatusCode?: number };
+      };
+      const statusCode = errObj?.$metadata?.httpStatusCode;
+      const errName = errObj?.name || errObj?.Code || 'UnknownStorageError';
+
+      if (
+        errName === 'NoSuchKey' ||
+        errName === 'NotFound' ||
+        statusCode === HttpStatus.NOT_FOUND
+      ) {
+        throw new ApiErrorException(
+          HttpStatus.NOT_FOUND,
+          'PROFILE_PICTURE_NOT_FOUND',
+          'Profile picture not found',
+        );
+      }
+
+      this.logger.error(
+        `Failed to fetch object key=${normalizedKey} bucket=${this.bucket} error=${errName}`,
+      );
+      throw new ApiErrorException(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        'STORAGE_UNAVAILABLE',
+        'Profile picture storage service is unavailable',
       );
     }
   }

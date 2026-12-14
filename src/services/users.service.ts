@@ -38,7 +38,10 @@ import {
   ParsedSearchQuery,
 } from '../common/pipes/user-search.pipes';
 import { AccountVerificationService } from './account-verification.service';
-import { ValidatedProfileImage } from '../utils/image-validation.util';
+import {
+  ValidatedProfileImage,
+  validateProfilePictureFilename,
+} from '../utils/image-validation.util';
 
 interface CreateCredentialsResponse {
   success: boolean;
@@ -1012,7 +1015,7 @@ export class UsersService implements OnModuleInit {
       );
     }
 
-    const newKey = `users/${userId}/${randomUUID()}.${validatedImage.extension}`;
+    const newKey = `user-profile-pictures/${userId}/${randomUUID()}.${validatedImage.extension}`;
     const uploaded = await this.objectStorage.uploadObject({
       key: newKey,
       body: validatedImage.buffer,
@@ -1127,5 +1130,50 @@ export class UsersService implements OnModuleInit {
         ),
       },
     };
+  }
+
+  /**
+   * Validates requested filename ownership against the authenticated user's stored profile_picture_key
+   * and returns the object stream from configured storage without trusting client input for storage keys.
+   */
+  async getProfilePictureStream(
+    userId: string,
+    rawFilename: string,
+    correlationId: string,
+  ) {
+    const validatedFilename = validateProfilePictureFilename(rawFilename);
+
+    const user = await this.userRepo.findOne({
+      where: { id: userId },
+      select: {
+        id: true,
+        status: true,
+        profilePictureKey: true,
+      },
+    });
+
+    if (!user || user.status === 'DELETED' || !user.profilePictureKey) {
+      throw new ApiErrorException(
+        HttpStatus.NOT_FOUND,
+        'PROFILE_PICTURE_NOT_FOUND',
+        'Profile picture not found',
+      );
+    }
+
+    const storedKey = user.profilePictureKey.trim();
+    const storedFilename = posix.basename(storedKey);
+    if (!storedKey || storedFilename !== validatedFilename) {
+      throw new ApiErrorException(
+        HttpStatus.NOT_FOUND,
+        'PROFILE_PICTURE_NOT_FOUND',
+        'Profile picture not found',
+      );
+    }
+
+    this.logger.log(
+      `[correlationId=${correlationId}] Streaming profile picture for user=${userId}`,
+    );
+
+    return this.objectStorage.getObject(storedKey);
   }
 }

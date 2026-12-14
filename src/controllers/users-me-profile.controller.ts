@@ -2,9 +2,12 @@ import {
   ArgumentsHost,
   Catch,
   Controller,
+  Get,
   Headers,
   HttpCode,
   HttpStatus,
+  Logger,
+  Param,
   Patch,
   PayloadTooLargeException,
   Req,
@@ -21,6 +24,8 @@ import {
   ApiConsumes,
   ApiHeader,
   ApiOperation,
+  ApiParam,
+  ApiProduces,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -72,6 +77,8 @@ class ProfilePictureExceptionFilter extends ApiExceptionFilter {
 @Controller('v1/users')
 @UseFilters(ProfilePictureExceptionFilter)
 export class UsersMeProfileController {
+  private readonly logger = new Logger(UsersMeProfileController.name);
+
   constructor(private readonly usersService: UsersService) {}
 
   private resolveCorrelationId(
@@ -155,5 +162,100 @@ export class UsersMeProfileController {
       validatedImage,
       correlationId,
     );
+  }
+
+  @Get('me/profile-picture/:filename')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Retrieve authenticated user profile picture by filename',
+    description:
+      'Validates filename syntax and ownership against the authenticated user profile_picture_key, then streams the image payload from object storage with safe response headers.',
+  })
+  @ApiParam({
+    name: 'filename',
+    type: String,
+    description:
+      'Stored profile picture filename matching the authenticated user profilePictureName',
+    example: 'avatar.webp',
+  })
+  @ApiHeader({
+    name: 'X-Correlation-ID',
+    required: false,
+    description: 'Optional request correlation identifier',
+  })
+  @ApiProduces('image/jpeg', 'image/png', 'image/webp')
+  @ApiResponse({
+    status: 200,
+    description: 'Profile picture image binary stream',
+    schema: { type: 'string', format: 'binary' },
+  })
+  @ApiResponse({ status: 400, description: 'Invalid filename' })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing, invalid, expired, or revoked access token',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Profile picture not found or not owned by caller',
+  })
+  @ApiResponse({
+    status: 503,
+    description: 'Auth or object storage dependency unavailable',
+  })
+  async getMyProfilePicture(
+    @Req() req: AuthenticatedRequest,
+    @Res() res: Response,
+    @Param('filename') filename: string,
+    @Headers('x-correlation-id') rawCorrelationId?: string | string[],
+  ): Promise<void> {
+    const correlationId = this.resolveCorrelationId(rawCorrelationId, res);
+    const object = await this.usersService.getProfilePictureStream(
+      req.user!.sub,
+      filename,
+      correlationId,
+    );
+
+    const stream = object.body;
+    res.setHeader('Content-Type', object.contentType);
+    if (object.contentLength !== undefined) {
+      res.setHeader('Content-Length', String(object.contentLength));
+    }
+    if (object.etag) {
+      res.setHeader('ETag', `"${object.etag}"`);
+    }
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const cleanup = () => {
+      if (!stream.destroyed) {
+        stream.destroy();
+      }
+    };
+    res.once('close', cleanup);
+
+    stream.once('error', (streamError) => {
+      const safeErrName =
+        streamError instanceof Error ? streamError.name : 'StreamError';
+      this.logger.error(
+        `[correlationId=${correlationId}] Profile picture stream error for user=${req.user!.sub} error=${safeErrName}`,
+      );
+      cleanup();
+      if (!res.headersSent) {
+        res.status(HttpStatus.SERVICE_UNAVAILABLE).json({
+          status: 'failed',
+          message: 'Profile picture storage service is unavailable',
+          error: {
+            code: 'STORAGE_UNAVAILABLE',
+            details: [],
+            correlationId,
+          },
+        });
+      } else if (!res.writableEnded) {
+        res.destroy();
+      }
+    });
+
+    stream.pipe(res);
   }
 }
