@@ -102,8 +102,14 @@ export class UsersVerificationController {
   })
   @ApiResponse({ status: 400, description: 'Invalid or expired OTP' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
-  @ApiResponse({ status: 409, description: 'Email already verified or invalid state' })
-  @ApiResponse({ status: 429, description: 'Maximum verification attempts exceeded' })
+  @ApiResponse({
+    status: 409,
+    description: 'Email already verified or invalid state',
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Maximum verification attempts exceeded',
+  })
   async verifyEmail(
     @Req() req: AuthenticatedRequest,
     @Res({ passthrough: true }) res: Response,
@@ -137,8 +143,14 @@ export class UsersVerificationController {
   })
   @ApiResponse({ status: 400, description: 'Invalid or expired OTP' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
-  @ApiResponse({ status: 409, description: 'Mobile already verified or invalid state' })
-  @ApiResponse({ status: 429, description: 'Maximum verification attempts exceeded' })
+  @ApiResponse({
+    status: 409,
+    description: 'Mobile already verified or invalid state',
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Maximum verification attempts exceeded',
+  })
   async verifyMobile(
     @Req() req: AuthenticatedRequest,
     @Res({ passthrough: true }) res: Response,
@@ -166,10 +178,19 @@ export class UsersVerificationController {
   })
   @ApiBody({ type: ResendVerificationDto })
   @ApiResponse({ status: 200, description: 'Verification code resent' })
-  @ApiResponse({ status: 400, description: 'Channel not enabled or missing destination' })
+  @ApiResponse({
+    status: 400,
+    description: 'Channel not enabled or missing destination',
+  })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
-  @ApiResponse({ status: 409, description: 'Channel already verified or verification disabled' })
-  @ApiResponse({ status: 429, description: 'Resend cooldown or maximum attempts exceeded' })
+  @ApiResponse({
+    status: 409,
+    description: 'Channel already verified or verification disabled',
+  })
+  @ApiResponse({
+    status: 429,
+    description: 'Resend cooldown or maximum attempts exceeded',
+  })
   async resendVerification(
     @Req() req: AuthenticatedRequest,
     @Res({ passthrough: true }) res: Response,

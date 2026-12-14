@@ -1,3 +1,5 @@
+import type { EntityManager } from 'typeorm';
+
 export const VERIFICATION_DELIVERY = 'VERIFICATION_DELIVERY';
 
 export interface EmailVerificationDispatchInput {
@@ -5,7 +7,10 @@ export interface EmailVerificationDispatchInput {
   toEmail: string;
   otp: string;
   expiresAt: Date;
+  recipientName?: string;
   correlationId?: string;
+  idempotencyKey?: string;
+  transactionManager?: EntityManager;
 }
 
 export interface MobileOtpDispatchInput {
@@ -14,6 +19,8 @@ export interface MobileOtpDispatchInput {
   otp: string;
   expiresAt: Date;
   correlationId?: string;
+  idempotencyKey?: string;
+  transactionManager?: EntityManager;
 }
 
 export interface VerificationDeliveryPort {

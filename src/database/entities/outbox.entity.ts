@@ -17,6 +17,16 @@ export class OutboxEntity {
   @Column({ name: 'event_type', type: 'text' })
   eventType!: string;
 
+  @Column({
+    name: 'routing_target',
+    type: 'text',
+    default: 'queue:auth_queue',
+  })
+  routingTarget!: string;
+
+  @Column({ name: 'routing_key', type: 'text', nullable: true })
+  routingKey!: string | null;
+
   @Column({ type: 'jsonb' })
   payload!: Record<string, unknown>;
 
@@ -26,8 +36,24 @@ export class OutboxEntity {
   @Column({ type: 'integer', default: 0 })
   attempts!: number;
 
+  @Column({ name: 'max_attempts', type: 'integer', default: 5 })
+  maxAttempts!: number;
+
+  @Column({
+    name: 'next_retry_at',
+    type: 'timestamptz',
+    default: () => 'NOW()',
+  })
+  nextRetryAt!: Date;
+
   @Column({ name: 'last_error', type: 'text', nullable: true })
   lastError!: string | null;
+
+  @Column({ name: 'correlation_id', type: 'text', nullable: true })
+  correlationId!: string | null;
+
+  @Column({ name: 'aggregate_id', type: 'uuid', nullable: true })
+  aggregateId!: string | null;
 
   @CreateDateColumn({
     name: 'created_at',

@@ -8,12 +8,11 @@ import { AdminOrInternalGuard } from './common/guards/admin-or-internal.guard';
 import { InternalServiceGuard } from './common/guards/internal-service.guard';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
-import { DatabaseService } from './database/database.service';
 import { StorageModule } from './storage/storage.module';
 import { AccountPolicyConfig } from './config/account-policy.config';
 import { AccountVerificationConfig } from './config/account-verification.config';
 import { NotificationsModule } from './notifications/notifications.module';
-import { OutboxService } from './messaging/outbox/outbox.service';
+import { OutboxModule } from './messaging/outbox/outbox.module';
 import { SagaTimeoutSweeper } from './messaging/saga/saga-timeout.sweeper';
 import { HealthController } from './controllers/health.controller';
 import { UsersLifecycleController } from './controllers/users-lifecycle.controller';
@@ -32,6 +31,7 @@ import { UsersService } from './services/users.service';
     TypeOrmModule.forFeature(USER_ENTITIES),
     RevocationModule,
     AuthClientModule,
+    OutboxModule,
     NotificationsModule,
     StorageModule,
     ClientsModule.register([
@@ -70,8 +70,6 @@ import { UsersService } from './services/users.service';
     AccountVerificationConfig,
     AccountVerificationService,
     UsersService,
-    DatabaseService,
-    OutboxService,
     UsersLifecycleService,
     SagaTimeoutSweeper,
     InternalServiceGuard,
