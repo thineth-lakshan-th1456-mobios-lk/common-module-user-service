@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Req,
   Res,
@@ -36,6 +37,7 @@ import {
   CompleteProfileDto,
   CompleteProfileResponseDto,
 } from '../dto/complete-profile.dto';
+import { UpdateMyProfileDto } from '../dto/update-my-profile.dto';
 import { UserProfileResponseDto } from '../dto/user-profile.dto';
 import { UsersService } from '../services/users.service';
 
@@ -94,6 +96,51 @@ export class UsersProfileController {
     return this.usersService.getProfileDetails(req.user!.sub, {
       excludeDeleted: true,
     });
+  }
+
+  @Patch('me')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ResponseMessage('User profile updated successfully')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Update authenticated user profile',
+    description:
+      'Partially updates the authenticated user own general profile fields (name, gender, dob, mobileNumber) resolved from the verified JWT sub claim. Forbidden/immutable fields (email, phone, status, profile_picture_*) are rejected with 400.',
+  })
+  @ApiHeader({
+    name: 'X-Correlation-ID',
+    required: false,
+    description: 'Optional request correlation identifier',
+  })
+  @ApiBody({ type: UpdateMyProfileDto })
+  @ApiResponse({
+    status: 200,
+    description: 'User profile updated successfully',
+    type: UserProfileResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Invalid field value, empty body, or forbidden/unknown field',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing, invalid, expired, or revoked access token',
+  })
+  @ApiResponse({ status: 404, description: 'User not found' })
+  @ApiResponse({ status: 409, description: 'Account is not ACTIVE' })
+  @ApiResponse({
+    status: 503,
+    description: 'Auth JWKS or introspection dependency unavailable',
+  })
+  async updateMyProfile(
+    @Req() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Body() body: UpdateMyProfileDto,
+    @Headers('x-correlation-id') rawCorrelationId?: string | string[],
+  ) {
+    const correlationId = this.resolveCorrelationId(rawCorrelationId, res);
+    return this.usersService.updateMyProfile(req.user!.sub, body, correlationId);
   }
 
   @Get(':userId')

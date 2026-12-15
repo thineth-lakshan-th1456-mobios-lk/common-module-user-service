@@ -13,9 +13,6 @@ export class UserProfileDataDto {
   @ApiProperty({ example: '660e8400-e29b-41d4-a716-446655440001' })
   credentialId!: string;
 
-  @ApiPropertyOptional({ example: '+94771234567', nullable: true })
-  phone!: string | null;
-
   @ApiPropertyOptional({ example: 'FEMALE', nullable: true })
   gender!: string | null;
 

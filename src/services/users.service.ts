@@ -32,6 +32,7 @@ import {
 import { CompleteProfileDto } from '../dto/complete-profile.dto';
 import { RegisterUserDto } from '../dto/register-user.dto';
 import { ResponseField, SortField } from '../dto/search-users.dto';
+import { UpdateMyProfileDto } from '../dto/update-my-profile.dto';
 import { UserProfileDataDto } from '../dto/user-profile.dto';
 import {
   ParsedSearchBody,
@@ -70,7 +71,7 @@ export interface UserProfileDto {
   name: string;
   email: string;
   credentialId: string;
-  phone: string | null;
+  mobileNumber: string | null;
   profileCompleted: boolean;
   profileCompletedAt: string | null;
   createdAt: string;
@@ -101,7 +102,7 @@ export interface UserRecord {
   name: string;
   email: string;
   credential_id: string;
-  phone: string | null;
+  mobile_number?: string | null;
   profile_completed: boolean;
   profile_completed_at: string | null;
   created_at: string;
@@ -532,6 +533,10 @@ export class UsersService implements OnModuleInit {
       );
     }
 
+    return this.toPublicProfileDataDto(user);
+  }
+
+  private toPublicProfileDataDto(user: UserEntity): UserProfileDataDto {
     const rawKey = user.profilePictureKey?.trim() || null;
     const profilePictureName = rawKey ? posix.basename(rawKey) || null : null;
 
@@ -540,7 +545,6 @@ export class UsersService implements OnModuleInit {
       name: user.name,
       email: user.email,
       credentialId: user.credentialId,
-      phone: user.phone ?? null,
       gender: user.gender ?? null,
       dob: user.dob ?? null,
       mobileNumber: user.mobileNumber ?? null,
@@ -561,13 +565,112 @@ export class UsersService implements OnModuleInit {
     };
   }
 
+  /**
+   * Partially updates the authenticated user's own general profile fields (name, gender, dob, mobileNumber)
+   * only when the account exists and is ACTIVE.
+   */
+  async updateMyProfile(
+    userId: string,
+    dto: UpdateMyProfileDto,
+    correlationId: string,
+  ): Promise<UserProfileDataDto> {
+    const hasName = dto.name !== undefined;
+    const hasGender = dto.gender !== undefined;
+    const hasDob = dto.dob !== undefined;
+    const hasMobileNumber = dto.mobileNumber !== undefined;
+
+    if (!hasName && !hasGender && !hasDob && !hasMobileNumber) {
+      throw new ApiErrorException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'At least one updatable profile field (name, gender, dob, mobileNumber) must be provided',
+      );
+    }
+
+    const validatedDob = hasDob ? this.assertValidDob(dto.dob!.trim()) : undefined;
+    const nextMobileNumber = hasMobileNumber ? dto.mobileNumber!.trim() : undefined;
+
+    try {
+      const updated = await this.dataSource.transaction(async (manager) => {
+        const user = await manager.findOne(UserEntity, {
+          where: { id: userId },
+          lock: { mode: 'pessimistic_write' },
+        });
+
+        if (!user) {
+          throw new ApiErrorException(
+            HttpStatus.NOT_FOUND,
+            'USER_NOT_FOUND',
+            'Authenticated user profile was not found',
+          );
+        }
+
+        if (user.status !== 'ACTIVE') {
+          throw new ApiErrorException(
+            HttpStatus.CONFLICT,
+            'INVALID_ACCOUNT_STATE',
+            `Account profile cannot be updated when status is ${user.status}`,
+          );
+        }
+
+        if (hasMobileNumber && nextMobileNumber !== undefined) {
+          const mobileConflict = await manager.findOne(UserEntity, {
+            where: { mobileNumber: nextMobileNumber, id: Not(userId) },
+            select: { id: true },
+          });
+          if (mobileConflict) {
+            throw new ApiErrorException(
+              HttpStatus.CONFLICT,
+              'MOBILE_NUMBER_ALREADY_EXISTS',
+              'Mobile number is already associated with another account',
+            );
+          }
+          user.mobileNumber = nextMobileNumber;
+        }
+
+        if (hasName) {
+          user.name = dto.name!.trim();
+        }
+        if (hasGender) {
+          user.gender = dto.gender!;
+        }
+        if (hasDob && validatedDob !== undefined) {
+          user.dob = validatedDob;
+        }
+
+        return manager.save(UserEntity, user);
+      });
+
+      this.logger.log(
+        `[correlationId=${correlationId}] Updated general profile for user=${updated.id}`,
+      );
+
+      return this.toPublicProfileDataDto(updated);
+    } catch (error) {
+      const driverError = (
+        error as { driverError?: { code?: string; constraint?: string } }
+      )?.driverError;
+      if (
+        driverError?.code === '23505' &&
+        driverError?.constraint === 'uq_users_mobile_number'
+      ) {
+        throw new ApiErrorException(
+          HttpStatus.CONFLICT,
+          'MOBILE_NUMBER_ALREADY_EXISTS',
+          'Mobile number is already associated with another account',
+        );
+      }
+      throw error;
+    }
+  }
+
   private entityToProfileDto(entity: UserEntity): UserProfileDto {
     return {
       id: entity.id,
       name: entity.name,
       email: entity.email,
       credentialId: entity.credentialId,
-      phone: entity.phone ?? null,
+      mobileNumber: entity.mobileNumber ?? null,
       profileCompleted: entity.profileCompleted,
       profileCompletedAt: entity.profileCompletedAt
         ? new Date(entity.profileCompletedAt).toISOString()
@@ -585,7 +688,7 @@ export class UsersService implements OnModuleInit {
       name: row.name,
       email: row.email,
       credentialId: row.credential_id,
-      phone: row.phone ?? null,
+      mobileNumber: row.mobile_number ?? null,
       profileCompleted: row.profile_completed,
       profileCompletedAt: row.profile_completed_at
         ? new Date(row.profile_completed_at).toISOString()
@@ -913,7 +1016,7 @@ export class UsersService implements OnModuleInit {
             'User profile has already been completed',
           );
         }
-
+        
         if (userRow.status !== 'ACTIVE') {
           throw new ApiErrorException(
             HttpStatus.CONFLICT,
@@ -1234,5 +1337,94 @@ export class UsersService implements OnModuleInit {
     );
 
     return this.objectStorage.getObject(storedKey);
+  }
+
+  /**
+   * Idempotently deletes the authenticated user's currently stored profile picture
+   * from object storage and clears profile_picture_* columns in PostgreSQL.
+   */
+  async deleteMyProfilePicture(
+    userId: string,
+    correlationId = 'none',
+  ): Promise<null> {
+    const user = await this.userRepo.findOne({
+      where: { id: userId },
+      select: {
+        id: true,
+        status: true,
+        profilePictureKey: true,
+        profilePictureUrl: true,
+        profilePictureUpdatedAt: true,
+      },
+    });
+
+    if (!user || user.status === 'DELETED') {
+      throw new ApiErrorException(
+        HttpStatus.NOT_FOUND,
+        'USER_NOT_FOUND',
+        'Authenticated user profile was not found',
+      );
+    }
+
+    const storedKey = user.profilePictureKey?.trim() || null;
+    if (!storedKey) {
+      this.logger.log(
+        `[correlationId=${correlationId}] Delete profile picture no-op (none stored) for user=${userId}`,
+      );
+      return null;
+    }
+
+    try {
+      await this.objectStorage.deleteObject(storedKey);
+    } catch (storageError) {
+      const safeErrName =
+        storageError instanceof Error
+          ? storageError.name
+          : 'UnknownStorageError';
+      this.logger.error(
+        `[correlationId=${correlationId}] deleteMyProfilePicture storage deletion failed for user=${userId} error=${safeErrName}`,
+      );
+      if (storageError instanceof ApiErrorException) {
+        throw storageError;
+      }
+      throw new ApiErrorException(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        'STORAGE_UNAVAILABLE',
+        'Profile picture storage service is unavailable',
+      );
+    }
+
+    try {
+      await this.db.withTransaction(async (client) => {
+        await client.query(
+          `UPDATE users
+           SET profile_picture_url = NULL,
+               profile_picture_key = NULL,
+               profile_picture_updated_at = NULL,
+               updated_at = NOW(),
+               version = version + 1
+           WHERE id = $1`,
+          [userId],
+        );
+      });
+    } catch (dbError) {
+      const safeErrName =
+        dbError instanceof Error ? dbError.name : 'UnknownDatabaseError';
+      // Note: storage object was already deleted; DB reference remains stale until retried.
+      this.logger.error(
+        `[correlationId=${correlationId}] deleteMyProfilePicture storage object deleted but PostgreSQL metadata clear failed for user=${userId} error=${safeErrName}`,
+      );
+      throw new ApiErrorException(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        'PROFILE_PICTURE_DELETE_FAILED',
+        'Failed to clear profile picture metadata',
+      );
+    }
+
+    this.logger.log(
+      `[correlationId=${correlationId}] Deleted profile picture for user=${userId}`,
+    );
+
+    return null;
   }
 }

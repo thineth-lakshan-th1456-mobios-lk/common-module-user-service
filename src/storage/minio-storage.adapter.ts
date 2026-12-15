@@ -345,8 +345,26 @@ export class MinioStorageAdapter implements ObjectStoragePort {
         `Deleted object key=${normalizedKey} bucket=${this.bucket}`,
       );
     } catch (error) {
+      const errObj = error as {
+        name?: string;
+        Code?: string;
+        $metadata?: { httpStatusCode?: number };
+      };
+      const statusCode = errObj?.$metadata?.httpStatusCode;
       const safeErrorName =
-        error instanceof Error ? error.name : 'UnknownStorageError';
+        errObj?.name || errObj?.Code || 'UnknownStorageError';
+
+      if (
+        safeErrorName === 'NoSuchKey' ||
+        safeErrorName === 'NotFound' ||
+        statusCode === HttpStatus.NOT_FOUND
+      ) {
+        this.logger.warn(
+          `Object already missing during delete key=${normalizedKey} bucket=${this.bucket}`,
+        );
+        return;
+      }
+
       this.logger.error(
         `Failed to delete object key=${normalizedKey} bucket=${this.bucket} error=${safeErrorName}`,
       );
