@@ -405,7 +405,7 @@ describe('REQ-17 GET /v1/users/me and GET /v1/users/:userId', () => {
       name: user.name,
       email: user.email,
       credentialId: user.credentialId,
-      phone: null,
+      mobileNumber: user.mobileNumber,
       profileCompleted: true,
       profileCompletedAt: user.profileCompletedAt!.toISOString(),
       createdAt: user.createdAt.toISOString(),

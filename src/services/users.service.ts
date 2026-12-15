@@ -66,7 +66,7 @@ export interface UserProfileDto {
   name: string;
   email: string;
   credentialId: string;
-  phone: string | null;
+  mobileNumber: string | null;
   profileCompleted: boolean;
   profileCompletedAt: string | null;
   createdAt: string;
@@ -97,7 +97,7 @@ export interface UserRecord {
   name: string;
   email: string;
   credential_id: string;
-  phone: string | null;
+  mobile_number?: string | null;
   profile_completed: boolean;
   profile_completed_at: string | null;
   created_at: string;
@@ -609,7 +609,7 @@ export class UsersService implements OnModuleInit {
       name: entity.name,
       email: entity.email,
       credentialId: entity.credentialId,
-      phone: entity.phone ?? null,
+      mobileNumber: entity.mobileNumber ?? null,
       profileCompleted: entity.profileCompleted,
       profileCompletedAt: entity.profileCompletedAt
         ? new Date(entity.profileCompletedAt).toISOString()
@@ -627,7 +627,7 @@ export class UsersService implements OnModuleInit {
       name: row.name,
       email: row.email,
       credentialId: row.credential_id,
-      phone: row.phone ?? null,
+      mobileNumber: row.mobile_number ?? null,
       profileCompleted: row.profile_completed,
       profileCompletedAt: row.profile_completed_at
         ? new Date(row.profile_completed_at).toISOString()
@@ -1276,5 +1276,94 @@ export class UsersService implements OnModuleInit {
     );
 
     return this.objectStorage.getObject(storedKey);
+  }
+
+  /**
+   * Idempotently deletes the authenticated user's currently stored profile picture
+   * from object storage and clears profile_picture_* columns in PostgreSQL.
+   */
+  async deleteMyProfilePicture(
+    userId: string,
+    correlationId = 'none',
+  ): Promise<null> {
+    const user = await this.userRepo.findOne({
+      where: { id: userId },
+      select: {
+        id: true,
+        status: true,
+        profilePictureKey: true,
+        profilePictureUrl: true,
+        profilePictureUpdatedAt: true,
+      },
+    });
+
+    if (!user || user.status === 'DELETED') {
+      throw new ApiErrorException(
+        HttpStatus.NOT_FOUND,
+        'USER_NOT_FOUND',
+        'Authenticated user profile was not found',
+      );
+    }
+
+    const storedKey = user.profilePictureKey?.trim() || null;
+    if (!storedKey) {
+      this.logger.log(
+        `[correlationId=${correlationId}] Delete profile picture no-op (none stored) for user=${userId}`,
+      );
+      return null;
+    }
+
+    try {
+      await this.objectStorage.deleteObject(storedKey);
+    } catch (storageError) {
+      const safeErrName =
+        storageError instanceof Error
+          ? storageError.name
+          : 'UnknownStorageError';
+      this.logger.error(
+        `[correlationId=${correlationId}] deleteMyProfilePicture storage deletion failed for user=${userId} error=${safeErrName}`,
+      );
+      if (storageError instanceof ApiErrorException) {
+        throw storageError;
+      }
+      throw new ApiErrorException(
+        HttpStatus.SERVICE_UNAVAILABLE,
+        'STORAGE_UNAVAILABLE',
+        'Profile picture storage service is unavailable',
+      );
+    }
+
+    try {
+      await this.db.withTransaction(async (client) => {
+        await client.query(
+          `UPDATE users
+           SET profile_picture_url = NULL,
+               profile_picture_key = NULL,
+               profile_picture_updated_at = NULL,
+               updated_at = NOW(),
+               version = version + 1
+           WHERE id = $1`,
+          [userId],
+        );
+      });
+    } catch (dbError) {
+      const safeErrName =
+        dbError instanceof Error ? dbError.name : 'UnknownDatabaseError';
+      // Note: storage object was already deleted; DB reference remains stale until retried.
+      this.logger.error(
+        `[correlationId=${correlationId}] deleteMyProfilePicture storage object deleted but PostgreSQL metadata clear failed for user=${userId} error=${safeErrName}`,
+      );
+      throw new ApiErrorException(
+        HttpStatus.INTERNAL_SERVER_ERROR,
+        'PROFILE_PICTURE_DELETE_FAILED',
+        'Failed to clear profile picture metadata',
+      );
+    }
+
+    this.logger.log(
+      `[correlationId=${correlationId}] Deleted profile picture for user=${userId}`,
+    );
+
+    return null;
   }
 }

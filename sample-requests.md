@@ -61,3 +61,39 @@ Content-Type: application/json
 - **`401 Unauthorized`**: Missing, invalid, expired, or revoked Bearer token.
 - **`404 Not Found`**: Authenticated user does not exist (`USER_NOT_FOUND`).
 - **`409 Conflict`**: Account status is not `ACTIVE` (`INVALID_ACCOUNT_STATE`).
+
+---
+
+## REQ-20: Delete User Profile Picture
+
+- **Endpoint:** `DELETE /v1/users/me/profile-picture`
+- **Base URL:** `http://localhost:3000`
+- **Authentication:** Required (`Authorization: Bearer <access_token>`)
+- **Headers:**
+
+```http
+Authorization: Bearer {{accessToken}}
+```
+
+### Request Body
+
+No request body required.
+
+### Successful Response (`200 OK`)
+
+```json
+{
+  "status": "success",
+  "message": "Profile picture deleted successfully",
+  "data": null
+}
+```
+
+> **Idempotency:** Calling `DELETE /v1/users/me/profile-picture` when the user has no profile picture (or repeating the request) returns `200 OK` with `data: null` without calling object storage.
+
+### Error Responses
+
+- **`401 Unauthorized`**: Missing, invalid, expired, or revoked Bearer token.
+- **`404 Not Found`**: Authenticated user does not exist (`USER_NOT_FOUND`).
+- **`503 Service Unavailable`**: Object storage deletion failed (`STORAGE_UNAVAILABLE`); database metadata is preserved so the request can be retried safely.
+- **`500 Internal Server Error`**: Object deleted from storage, but PostgreSQL metadata update failed (`PROFILE_PICTURE_DELETE_FAILED`).

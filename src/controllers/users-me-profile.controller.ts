@@ -2,6 +2,7 @@ import {
   ArgumentsHost,
   Catch,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
@@ -36,6 +37,7 @@ import {
   AuthenticatedRequest,
   JwtAuthGuard,
 } from '../common/guards/jwt-auth.guard';
+import { ResponseMessage } from '../common/decorators/response-message.decorator';
 import { ApiErrorException } from '../common/errors/api-error.exception';
 import { ApiExceptionFilter } from '../common/filters/api-exception.filter';
 import { UpdateProfilePictureResponseDto } from '../dto/update-profile-picture.dto';
@@ -257,5 +259,48 @@ export class UsersMeProfileController {
     });
 
     stream.pipe(res);
+  }
+
+  @Delete('me/profile-picture')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ResponseMessage('Profile picture deleted successfully')
+  @ApiOperation({
+    summary: 'Delete authenticated user profile picture',
+    description:
+      'Idempotently deletes the authenticated user profile picture from object storage and clears profile picture metadata in PostgreSQL.',
+  })
+  @ApiHeader({
+    name: 'X-Correlation-ID',
+    required: false,
+    description: 'Optional request correlation identifier',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Profile picture deleted successfully (or already absent)',
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Missing, invalid, expired, or revoked access token',
+  })
+  @ApiResponse({ status: 404, description: 'User not found' })
+  @ApiResponse({
+    status: 500,
+    description: 'Failed to clear profile picture metadata',
+  })
+  @ApiResponse({
+    status: 503,
+    description: 'Auth or object storage dependency unavailable',
+  })
+  async deleteMyProfilePicture(
+    @Req() req: AuthenticatedRequest,
+    @Res({ passthrough: true }) res: Response,
+    @Headers('x-correlation-id') rawCorrelationId?: string | string[],
+  ) {
+    const correlationId = this.resolveCorrelationId(rawCorrelationId, res);
+    return this.usersService.deleteMyProfilePicture(
+      req.user!.sub,
+      correlationId,
+    );
   }
 }
