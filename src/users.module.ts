@@ -23,8 +23,10 @@ import { UsersProfileController } from './controllers/users-profile.controller';
 import { UsersSagaController } from './controllers/users-saga.controller';
 import { UsersSearchController } from './controllers/users-search.controller';
 import { UsersVerificationController } from './controllers/users-verification.controller';
+import { UsersContactController } from './controllers/users-contact.controller';
 import { UsersController } from './controllers/users.controller';
 import { AccountVerificationService } from './services/account-verification.service';
+import { ContactChangeService } from './services/contact-change.service';
 import { UsersService } from './services/users.service';
 
 @Module({
@@ -62,6 +64,7 @@ import { UsersService } from './services/users.service';
     UsersProfileController,
     UsersSearchController,
     UsersVerificationController,
+    UsersContactController,
     UsersLifecycleController,
     UsersSagaController,
   ],
@@ -69,6 +72,7 @@ import { UsersService } from './services/users.service';
     AccountPolicyConfig,
     AccountVerificationConfig,
     AccountVerificationService,
+    ContactChangeService,
     UsersService,
     DatabaseService,
     OutboxService,
