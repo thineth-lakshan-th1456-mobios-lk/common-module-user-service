@@ -1,4 +1,10 @@
-import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomInt, timingSafeEqual } from 'crypto';
 import { DataSource, EntityManager, Repository } from 'typeorm';
@@ -9,6 +15,7 @@ import {
 } from '../config/account-verification.config';
 import { UserEntity } from '../database/entities';
 import { VerificationStatusDataDto } from '../dto/account-verification.dto';
+import { OutboxService } from '../messaging/outbox/outbox.service';
 import {
   VERIFICATION_DELIVERY,
   VerificationDeliveryPort,
@@ -27,12 +34,14 @@ export interface PreparedRegistrationVerification {
     toEmail: string;
     otp: string;
     expiresAt: Date;
+    idempotencyKey?: string;
   };
   mobileDispatch?: {
     userId: string;
     toMobileNumber: string;
     otp: string;
     expiresAt: Date;
+    idempotencyKey?: string;
   };
 }
 
@@ -48,6 +57,8 @@ export class AccountVerificationService {
     private readonly dataSource: DataSource,
     @Inject(VERIFICATION_DELIVERY)
     private readonly delivery: VerificationDeliveryPort,
+    @Optional()
+    private readonly outboxService?: OutboxService,
   ) {}
 
   static hashSecret(raw: string): string {
@@ -158,8 +169,7 @@ export class AccountVerificationService {
       emailVerified: !needsEmail,
       emailVerifiedAt: needsEmail ? null : now,
       mobileVerified: needsMobile ? false : Boolean(params.mobileNumber),
-      mobileVerifiedAt:
-        !needsMobile && params.mobileNumber ? now : null,
+      mobileVerifiedAt: !needsMobile && params.mobileNumber ? now : null,
       accountVerified: false,
       accountVerifiedAt: null,
       emailOtpAttempts: 0,
@@ -181,6 +191,7 @@ export class AccountVerificationService {
         toEmail: params.email,
         otp,
         expiresAt,
+        idempotencyKey: `email-otp:${params.userId}:${now.getTime()}`,
       };
     }
 
@@ -197,6 +208,7 @@ export class AccountVerificationService {
         toMobileNumber: params.mobileNumber,
         otp,
         expiresAt,
+        idempotencyKey: `mobile-otp:${params.userId}:${now.getTime()}`,
       };
     }
 
@@ -230,17 +242,22 @@ export class AccountVerificationService {
   async dispatchPrepared(
     prepared: PreparedRegistrationVerification,
     correlationId?: string,
+    transactionManager?: EntityManager,
+    recipientName?: string,
   ): Promise<void> {
     if (prepared.emailDispatch) {
       await this.delivery.sendEmailVerification({
         ...prepared.emailDispatch,
-        correlationId,
+        ...(recipientName ? { recipientName } : {}),
+        ...(correlationId ? { correlationId } : {}),
+        ...(transactionManager ? { transactionManager } : {}),
       });
     }
     if (prepared.mobileDispatch) {
       await this.delivery.sendMobileOtp({
         ...prepared.mobileDispatch,
-        correlationId,
+        ...(correlationId ? { correlationId } : {}),
+        ...(transactionManager ? { transactionManager } : {}),
       });
     }
   }
@@ -286,7 +303,9 @@ export class AccountVerificationService {
       const user = await this.lockActiveUser(manager, userId);
 
       const isEmail = channel === 'email';
-      const alreadyVerified = isEmail ? user.emailVerified : user.mobileVerified;
+      const alreadyVerified = isEmail
+        ? user.emailVerified
+        : user.mobileVerified;
       if (alreadyVerified) {
         throw new ApiErrorException(
           HttpStatus.CONFLICT,
@@ -432,6 +451,7 @@ export class AccountVerificationService {
           toEmail: user.email,
           otp,
           expiresAt,
+          idempotencyKey: `email-otp:${user.id}:resend:${user.emailOtpResendCount}:${now.getTime()}`,
         };
       } else {
         if (user.mobileVerified) {
@@ -473,11 +493,19 @@ export class AccountVerificationService {
           toMobileNumber: user.mobileNumber,
           otp,
           expiresAt,
+          idempotencyKey: `mobile-otp:${user.id}:resend:${user.mobileOtpResendCount}:${now.getTime()}`,
         };
       }
+
+      await this.dispatchPrepared(
+        { fields: {}, emailDispatch, mobileDispatch },
+        correlationId,
+        manager,
+        user.name,
+      );
     });
 
-    await this.dispatchPrepared({ fields: {}, emailDispatch, mobileDispatch }, correlationId);
+    void this.outboxService?.triggerImmediateFlush();
 
     return {
       channel,

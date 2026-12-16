@@ -40,6 +40,11 @@ import {
 } from '../common/pipes/user-search.pipes';
 import { AccountVerificationService } from './account-verification.service';
 import {
+  NOTIFICATION_QUEUE_NAME,
+  OutboxService,
+  USER_REGISTERED_EVENT,
+} from '../messaging/outbox/outbox.service';
+import {
   ValidatedProfileImage,
   validateProfilePictureFilename,
 } from '../utils/image-validation.util';
@@ -152,6 +157,8 @@ export class UsersService implements OnModuleInit {
     private readonly dataSource: DataSource,
     @Optional()
     private readonly accountVerification?: AccountVerificationService,
+    @Optional()
+    private readonly outboxService?: OutboxService,
   ) {}
 
   async onModuleInit() {
@@ -253,22 +260,25 @@ export class UsersService implements OnModuleInit {
           ...(preparedVerification?.fields ?? {}),
         });
 
-        return manager.save(UserEntity, user);
-      });
+        const saved = await manager.save(UserEntity, user);
 
-      if (preparedVerification && this.accountVerification) {
-        try {
-          await this.accountVerification.dispatchPrepared(preparedVerification);
-        } catch (dispatchError) {
-          const msg =
-            dispatchError instanceof Error
-              ? dispatchError.message
-              : 'Unknown dispatch error';
-          this.logger.warn(
-            `Verification dispatch failed after registration for user=${savedUser.id}: ${msg}`,
+        if (this.outboxService) {
+          await this.enqueueUserRegisteredOutbox(manager, saved);
+        }
+
+        if (preparedVerification && this.accountVerification) {
+          await this.accountVerification.dispatchPrepared(
+            preparedVerification,
+            undefined,
+            manager,
+            saved.name,
           );
         }
-      }
+
+        return saved;
+      });
+
+      void this.outboxService?.triggerImmediateFlush();
 
       this.logger.log(`Registered user ${savedUser.id} (${savedUser.email})`);
 
@@ -326,7 +336,8 @@ export class UsersService implements OnModuleInit {
       payload.name?.trim() || normalizedEmail.split('@')[0] || 'User';
     const idempotencyKey = payload.idempotencyKey || `oauth-create:${userId}`;
 
-    return this.dataSource.transaction(async (manager) => {
+    let createdNew = false;
+    const txResult = await this.dataSource.transaction(async (manager) => {
       const cached = await manager.findOne(ProcessedMessageEntity, {
         where: { idempotencyKey },
       });
@@ -367,6 +378,11 @@ export class UsersService implements OnModuleInit {
           }),
         );
 
+        if (this.outboxService) {
+          await this.enqueueUserRegisteredOutbox(manager, saved);
+        }
+        createdNew = true;
+
         result = {
           success: true,
           message: 'OAuth user created successfully',
@@ -384,6 +400,51 @@ export class UsersService implements OnModuleInit {
       );
 
       return result;
+    });
+
+    if (createdNew) {
+      void this.outboxService?.triggerImmediateFlush();
+    }
+
+    return txResult;
+  }
+
+  private async enqueueUserRegisteredOutbox(
+    manager: Parameters<OutboxService['enqueueWithManager']>[0],
+    user: UserEntity,
+  ): Promise<void> {
+    if (!this.outboxService) {
+      return;
+    }
+
+    const eventId = randomUUID();
+    const correlationId = randomUUID();
+    const loginUrl = process.env.FRONTEND_LOGIN_URL?.trim();
+
+    const envelope = {
+      eventId,
+      eventType: USER_REGISTERED_EVENT,
+      version: '1.0',
+      timestamp: new Date().toISOString(),
+      producer: 'user-service',
+      correlationId,
+      causationId: randomUUID(),
+      idempotencyKey: `user-registered:${user.id}`,
+      payload: {
+        userId: user.id,
+        channel: 'EMAIL' as const,
+        to: user.email,
+        name: user.name,
+        ...(loginUrl ? { loginUrl } : {}),
+      },
+    };
+
+    await this.outboxService.enqueueWithManager(manager, {
+      eventType: USER_REGISTERED_EVENT,
+      routingTarget: `queue:${NOTIFICATION_QUEUE_NAME}`,
+      payload: envelope as unknown as Record<string, unknown>,
+      correlationId,
+      aggregateId: user.id,
     });
   }
 

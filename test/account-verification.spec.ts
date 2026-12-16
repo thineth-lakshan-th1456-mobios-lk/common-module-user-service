@@ -21,11 +21,13 @@ import {
   UserEntity,
 } from '../src/database/entities';
 import {
-  DevVerificationDeliveryAdapter,
-  isDevOtpCaptureEnabled,
-} from '../src/notifications/dev-verification-delivery.adapter';
-import { DevVerificationOtpController } from '../src/notifications/dev-verification-otp.controller';
-import { LoggingVerificationDeliveryAdapter } from '../src/notifications/logging-verification-delivery.adapter';
+  NOTIFICATION_QUEUE_NAME,
+  OutboxService,
+  USER_EMAIL_OTP_EVENT,
+  USER_MOBILE_OTP_EVENT,
+  USER_REGISTERED_EVENT,
+} from '../src/messaging/outbox/outbox.service';
+import { RabbitMqVerificationDeliveryAdapter } from '../src/notifications/rabbitmq-verification-delivery.adapter';
 import {
   VERIFICATION_DELIVERY,
   VerificationDeliveryPort,
@@ -378,22 +380,44 @@ describe('REQ-12 Configurable Account Verification', () => {
     },
   );
 
-  it('never logs plaintext email or mobile OTPs in LoggingVerificationDeliveryAdapter', async () => {
+  it('never logs plaintext email or mobile OTPs in RabbitMqVerificationDeliveryAdapter and enqueues outbox events to notification_queue', async () => {
+    const enqueuedRows: Array<Record<string, unknown>> = [];
     const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation();
-    const adapter = new LoggingVerificationDeliveryAdapter();
+
+    const dbMock = {
+      withTransaction: jest.fn(async (fn: (c: unknown) => Promise<unknown>) =>
+        fn({}),
+      ),
+    } as unknown as DatabaseService;
+
+    const outboxMock = {
+      enqueue: jest.fn(async (_client: unknown, params: Record<string, unknown>) => {
+        enqueuedRows.push(params);
+        return 'outbox-1';
+      }),
+      enqueueWithManager: jest.fn(
+        async (_manager: unknown, params: Record<string, unknown>) => {
+          enqueuedRows.push(params);
+          return 'outbox-2';
+        },
+      ),
+      triggerImmediateFlush: jest.fn().mockResolvedValue(1),
+    } as unknown as OutboxService;
+
+    const adapter = new RabbitMqVerificationDeliveryAdapter(dbMock, outboxMock);
 
     await adapter.sendEmailVerification({
       userId,
       toEmail: 'a@example.test',
       otp: '123456',
-      expiresAt: new Date(),
+      expiresAt: new Date(Date.now() + 300_000),
       correlationId: 'c-log',
     });
     await adapter.sendMobileOtp({
       userId,
       toMobileNumber: '+94771234567',
       otp: '987654',
-      expiresAt: new Date(),
+      expiresAt: new Date(Date.now() + 300_000),
       correlationId: 'c-log',
     });
 
@@ -401,6 +425,17 @@ describe('REQ-12 Configurable Account Verification', () => {
     logSpy.mockRestore();
     expect(output).not.toContain('123456');
     expect(output).not.toContain('987654');
+
+    expect(enqueuedRows).toHaveLength(2);
+    expect(enqueuedRows[0]).toMatchObject({
+      eventType: USER_EMAIL_OTP_EVENT,
+      routingTarget: `queue:${NOTIFICATION_QUEUE_NAME}`,
+    });
+    expect(enqueuedRows[1]).toMatchObject({
+      eventType: USER_MOBILE_OTP_EVENT,
+      routingTarget: `queue:${NOTIFICATION_QUEUE_NAME}`,
+    });
+    expect(outboxMock.triggerImmediateFlush).toHaveBeenCalledTimes(2);
   });
 
   describe('UsersVerificationController HTTP contract', () => {
@@ -548,112 +583,110 @@ describe('REQ-12 Configurable Account Verification', () => {
     });
   });
 
-  describe('DevVerificationDeliveryAdapter & DevVerificationOtpController', () => {
-    it('blocks dev OTP capture in production even when VERIFICATION_DEV_OTP_CAPTURE_ENABLED=true', async () => {
-      process.env.NODE_ENV = 'production';
-      process.env.VERIFICATION_DEV_OTP_CAPTURE_ENABLED = 'true';
-      expect(isDevOtpCaptureEnabled()).toBe(false);
+  describe('Outbox Event Emission (user.registered.v1 & OTP events)', () => {
+    it('emits user.registered.v1 alongside verification OTP events on registration without logging plaintext OTPs', async () => {
+      process.env.AUTH_ACCOUNT_VERIFICATION_ENABLED = 'true';
+      process.env.AUTH_ACCOUNT_VERIFICATION_TYPES = 'email,mobile';
+      process.env.FRONTEND_LOGIN_URL = 'http://localhost:5173/login';
 
-      const adapter = new DevVerificationDeliveryAdapter();
-      await adapter.sendEmailVerification({
-        userId,
-        toEmail: 'prod@example.test',
-        otp: '112233',
-        expiresAt: new Date(Date.now() + 300_000),
-      });
-      expect(adapter.getCapturedOtp(userId, 'email')).toBeNull();
-      expect(adapter.getCapturedOtpsForUser(userId)).toEqual({
-        email: null,
-        mobile: null,
-      });
-    });
-
-    it('captures independent email and mobile OTPs in memory when enabled in non-production without logging plaintext OTPs', async () => {
-      process.env.NODE_ENV = 'development';
-      process.env.VERIFICATION_DEV_OTP_CAPTURE_ENABLED = 'true';
-      expect(isDevOtpCaptureEnabled()).toBe(true);
-
-      const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation();
-      const adapter = new DevVerificationDeliveryAdapter();
-
-      await adapter.sendEmailVerification({
-        userId,
-        toEmail: 'dev@example.test',
-        otp: '246810',
-        expiresAt: new Date(Date.now() + 300_000),
-        correlationId: 'dev-c1',
-      });
-      await adapter.sendMobileOtp({
-        userId,
-        toMobileNumber: '+94771234567',
-        otp: '135791',
-        expiresAt: new Date(Date.now() + 300_000),
-        correlationId: 'dev-c2',
+      const savedOutbox: OutboxEntity[] = [];
+      const makeTxManager = () => ({
+        create: (_entity: unknown, data: Record<string, unknown>) => ({ ...data }),
+        save: async (entity: unknown, row: Record<string, unknown>) => {
+          if (entity === OutboxEntity) {
+            savedOutbox.push(row as unknown as OutboxEntity);
+            return row;
+          }
+          if (entity === ProcessedMessageEntity) {
+            processedStore.set(
+              (row as unknown as ProcessedMessageEntity).idempotencyKey,
+              row as unknown as ProcessedMessageEntity,
+            );
+            return row;
+          }
+          const saved = {
+            status: 'ACTIVE',
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            ...row,
+          } as unknown as UserEntity;
+          usersStore.set(saved.id, saved);
+          return saved;
+        },
+        findOne: async () => null,
       });
 
-      const logOutput = logSpy.mock.calls.map((c) => String(c[0])).join('\n');
-      logSpy.mockRestore();
-      expect(logOutput).not.toContain('246810');
-      expect(logOutput).not.toContain('135791');
+      const outboxService = new OutboxService({} as DatabaseService);
+      const flushSpy = jest
+        .spyOn(outboxService, 'triggerImmediateFlush')
+        .mockResolvedValue(3);
 
-      expect(adapter.getCapturedOtp(userId, 'email')?.otp).toBe('246810');
-      expect(adapter.getCapturedOtp(userId, 'mobile')?.otp).toBe('135791');
-    });
-
-    it('exposes GET /v1/dev/verification-otp only when enabled and non-production', async () => {
-      process.env.NODE_ENV = 'development';
-      process.env.VERIFICATION_DEV_OTP_CAPTURE_ENABLED = 'true';
-
-      const devAdapter = new DevVerificationDeliveryAdapter();
-      const mod = await Test.createTestingModule({
-        controllers: [DevVerificationOtpController],
-        providers: [
-          { provide: DevVerificationDeliveryAdapter, useValue: devAdapter },
-        ],
-      }).compile();
-
-      const devApp = mod.createNestApplication();
-      devApp.useGlobalPipes(
-        new ValidationPipe({
-          whitelist: true,
-          forbidNonWhitelisted: true,
-          transform: true,
-        }),
+      const realDelivery = new RabbitMqVerificationDeliveryAdapter(
+        {} as DatabaseService,
+        outboxService,
       );
-      devApp.useGlobalFilters(new ApiExceptionFilter());
-      devApp.useGlobalInterceptors(
-        new ResponseEnvelopeInterceptor(devApp.get(Reflector)),
+
+      const dataSource = {
+        transaction: async <T>(fn: (m: ReturnType<typeof makeTxManager>) => Promise<T>) =>
+          fn(makeTxManager()),
+      };
+
+      const config = new AccountVerificationConfig();
+      const verificationService = new AccountVerificationService(
+        config,
+        { findOne: async () => null } as never,
+        dataSource as never,
+        realDelivery,
+        outboxService,
       );
-      await devApp.init();
 
-      try {
-        await devAdapter.sendEmailVerification({
-          userId,
-          toEmail: 'postman@example.test',
-          otp: '554433',
-          expiresAt: new Date(Date.now() + 300_000),
-        });
+      const usersService = new UsersService(
+        {
+          connect: jest.fn(),
+          close: jest.fn(),
+          send: jest.fn(() =>
+            of({
+              success: true,
+              credentialId: '33333333-3333-4333-8333-333333333333',
+              userId,
+            }),
+          ),
+        } as never,
+        {} as DatabaseService,
+        {} as never,
+        { findOne: async () => null } as never,
+        { insert: jest.fn() } as never,
+        dataSource as never,
+        verificationService,
+        outboxService,
+      );
 
-        const okRes = await request(devApp.getHttpServer()).get(
-          `/v1/dev/verification-otp?userId=${userId}&channel=email`,
-        );
-        expect(okRes.status).toBe(200);
-        expect(okRes.body.data.otp).toBe('554433');
-        expect(okRes.body.data.channel).toBe('email');
+      await usersService.register({
+        name: 'Outbox User',
+        email: 'outbox@example.test',
+        password: 'Password123!',
+        mobile_number: '+94771234567',
+      });
 
-        const badQuery = await request(devApp.getHttpServer()).get(
-          '/v1/dev/verification-otp?userId=not-a-uuid',
-        );
-        expect(badQuery.status).toBe(400);
-
-        process.env.NODE_ENV = 'production';
-        const prodBlocked = await request(devApp.getHttpServer()).get(
-          `/v1/dev/verification-otp?userId=${userId}&channel=email`,
-        );
-        expect(prodBlocked.status).toBe(404);
-      } finally {
-        await devApp.close();
+      expect(flushSpy).toHaveBeenCalledTimes(1);
+      expect(savedOutbox.map((o) => o.eventType)).toEqual([
+        USER_REGISTERED_EVENT,
+        USER_EMAIL_OTP_EVENT,
+        USER_MOBILE_OTP_EVENT,
+      ]);
+      for (const row of savedOutbox) {
+        expect(row.routingTarget).toBe(`queue:${NOTIFICATION_QUEUE_NAME}`);
       }
+      expect(savedOutbox[0].payload).toMatchObject({
+        eventType: USER_REGISTERED_EVENT,
+        producer: 'user-service',
+        payload: {
+          channel: 'EMAIL',
+          to: 'outbox@example.test',
+          name: 'Outbox User',
+          loginUrl: 'http://localhost:5173/login',
+        },
+      });
     });
   });
 });

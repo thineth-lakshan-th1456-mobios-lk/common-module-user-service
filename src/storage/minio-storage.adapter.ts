@@ -249,8 +249,8 @@ export class MinioStorageAdapter implements ObjectStoragePort {
       body &&
       typeof body === 'object' &&
       'transformToByteArray' in body &&
-      typeof (body as { transformToByteArray?: unknown }).transformToByteArray ===
-        'function'
+      typeof (body as { transformToByteArray?: unknown })
+        .transformToByteArray === 'function'
     ) {
       const bytes = await (
         body as { transformToByteArray: () => Promise<Uint8Array> }
