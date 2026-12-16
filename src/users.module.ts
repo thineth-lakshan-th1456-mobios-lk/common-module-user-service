@@ -11,6 +11,7 @@ import { PermissionsGuard } from './common/guards/permissions.guard';
 import { StorageModule } from './storage/storage.module';
 import { AccountPolicyConfig } from './config/account-policy.config';
 import { AccountVerificationConfig } from './config/account-verification.config';
+import { AddressBookConfig } from './config/address-book.config';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OutboxModule } from './messaging/outbox/outbox.module';
 import { SagaTimeoutSweeper } from './messaging/saga/saga-timeout.sweeper';
@@ -22,10 +23,13 @@ import { UsersProfileController } from './controllers/users-profile.controller';
 import { UsersSagaController } from './controllers/users-saga.controller';
 import { UsersSearchController } from './controllers/users-search.controller';
 import { UsersVerificationController } from './controllers/users-verification.controller';
+import { UsersAddressesController } from './controllers/users-addresses.controller';
+import { UsersInternalAddressesController } from './controllers/users-internal-addresses.controller';
 import { UsersContactController } from './controllers/users-contact.controller';
 import { UsersController } from './controllers/users.controller';
 import { AccountVerificationService } from './services/account-verification.service';
 import { ContactChangeService } from './services/contact-change.service';
+import { UserAddressesService } from './services/user-addresses.service';
 import { UsersService } from './services/users.service';
 
 @Module({
@@ -64,6 +68,8 @@ import { UsersService } from './services/users.service';
     UsersProfileController,
     UsersSearchController,
     UsersVerificationController,
+    UsersAddressesController,
+    UsersInternalAddressesController,
     UsersContactController,
     UsersLifecycleController,
     UsersSagaController,
@@ -71,8 +77,10 @@ import { UsersService } from './services/users.service';
   providers: [
     AccountPolicyConfig,
     AccountVerificationConfig,
+    AddressBookConfig,
     AccountVerificationService,
     ContactChangeService,
+    UserAddressesService,
     UsersService,
     UsersLifecycleService,
     SagaTimeoutSweeper,
@@ -81,6 +89,6 @@ import { UsersService } from './services/users.service';
     PermissionsGuard,
     AdminOrInternalGuard,
   ],
-  exports: [AccountPolicyConfig],
+  exports: [AccountPolicyConfig, AddressBookConfig, UserAddressesService],
 })
 export class UsersModule {}

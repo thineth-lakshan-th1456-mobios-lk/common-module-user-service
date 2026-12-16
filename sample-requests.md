@@ -278,3 +278,293 @@ Content-Type: application/json
   }
 }
 ```
+
+
+---
+
+## REQ-16: Reusable Multi-Address Support & Address Book API
+
+### Validation & Configuration Rules
+
+- **Authentication (Public `/v1/users/me/addresses*`):** Requires `Authorization: Bearer <access_token>` (JWKS + revocation denylist). The caller must be `ACTIVE`; `userId` is always resolved from `req.user.sub`.
+- **Authentication (Internal `/v1/users/:userId/addresses*`):** Protected by `InternalServiceGuard` (`x-service-token` header matching `INTROSPECTION_SERVICE_TOKEN`). Public Bearer JWTs cannot access internal endpoints.
+- **Contact Phone (`contactPhone`):** Required E.164 format (`/^\+[1-9]\d{6,14}$/`, e.g., `+94771234567`).
+- **Country Code (`countryCode`):** Required 2-letter uppercase ISO 3166-1 alpha-2 code (`/^[A-Z]{2}$/`, e.g., `LK`).
+- **Coordinates (`latitude`, `longitude`):** Optional numbers; `latitude` in `[-90, 90]`, `longitude` in `[-180, 180]`.
+- **Address Types (`addressType`):** `SHIPPING`, `BILLING`, or `BOTH` (default `BOTH`).
+- **Maximum Addresses (`USER_MAX_ADDRESSES`):** Configurable positive integer (default `10`). Creating beyond the limit returns `400 MAX_ADDRESSES_EXCEEDED`.
+- **Default Address Rules:** The first address automatically becomes default (`isDefault: true`). Deleting or unsetting the default automatically promotes the most recently created remaining address.
+
+---
+
+### 1. List My Addresses (`GET /v1/users/me/addresses`)
+
+- **Auth:** `Authorization: Bearer <access_token>`
+- **Query Params:** `addressType` (optional: `SHIPPING | BILLING | BOTH`)
+
+```bash
+curl -X GET "http://localhost:3000/v1/users/me/addresses?addressType=SHIPPING" \
+  -H "Authorization: Bearer <access_token>"
+```
+
+**Success (`200 OK`):**
+```json
+{
+  "status": "success",
+  "message": "User addresses retrieved successfully",
+  "data": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "userId": "22222222-2222-4222-8222-222222222222",
+      "label": "Home",
+      "addressType": "BOTH",
+      "recipientName": "Bhanuka Prabhath",
+      "contactPhone": "+94771234567",
+      "line1": "No. 25, Main Street",
+      "line2": "Near the town",
+      "city": "Welimada",
+      "state": "Uva Province",
+      "postalCode": "90200",
+      "countryCode": "LK",
+      "latitude": 6.9061,
+      "longitude": 80.9072,
+      "isDefault": true,
+      "createdAt": "2026-12-16T04:00:00.000Z",
+      "updatedAt": "2026-12-16T04:00:00.000Z"
+    }
+  ]
+}
+```
+
+**Empty Address List (`200 OK`):**
+```json
+{
+  "status": "success",
+  "message": "User addresses retrieved successfully",
+  "data": []
+}
+```
+
+---
+
+### 2. Get Single Address (`GET /v1/users/me/addresses/:addressId`)
+
+- **Auth:** `Authorization: Bearer <access_token>`
+- **Path Params:** `addressId` (UUID)
+
+```bash
+curl -X GET "http://localhost:3000/v1/users/me/addresses/11111111-1111-4111-8111-111111111111" \
+  -H "Authorization: Bearer <access_token>"
+```
+
+**Invalid UUID (`400 Bad Request`):**
+```json
+{
+  "status": "failed",
+  "message": "Validation failed (uuid is expected)",
+  "error": {
+    "code": "BAD_REQUEST",
+    "details": [],
+    "correlationId": "..."
+  }
+}
+```
+
+**Not Found / Owned by Another User (`404 Not Found`):**
+```json
+{
+  "status": "failed",
+  "message": "Address was not found",
+  "error": {
+    "code": "ADDRESS_NOT_FOUND",
+    "details": [],
+    "correlationId": "..."
+  }
+}
+```
+
+---
+
+### 3. Create Address (`POST /v1/users/me/addresses`)
+
+- **Auth:** `Authorization: Bearer <access_token>`
+
+#### Example A: First Address (`BOTH` — auto-default even if `isDefault` is omitted/false)
+```bash
+curl -X POST "http://localhost:3000/v1/users/me/addresses" \
+  -H "Authorization: Bearer <access_token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "label": "Home",
+    "addressType": "BOTH",
+    "recipientName": "Bhanuka Prabhath",
+    "contactPhone": "+94771234567",
+    "line1": "No. 25, Main Street",
+    "line2": "Near the town",
+    "city": "Welimada",
+    "state": "Uva Province",
+    "postalCode": "90200",
+    "countryCode": "LK",
+    "latitude": 6.9061,
+    "longitude": 80.9072,
+    "isDefault": false
+  }'
+```
+
+#### Example B: Additional `SHIPPING` Address (`isDefault: false` preserves existing default)
+```json
+{
+  "label": "Office",
+  "addressType": "SHIPPING",
+  "recipientName": "Bhanuka Prabhath",
+  "contactPhone": "+94771234568",
+  "line1": "Level 4, Lotus Road",
+  "city": "Colombo",
+  "state": "Western Province",
+  "postalCode": "00100",
+  "countryCode": "LK",
+  "isDefault": false
+}
+```
+
+#### Example C: `BILLING` Address (`isDefault: true` switches default)
+```json
+{
+  "label": "Billing HQ",
+  "addressType": "BILLING",
+  "recipientName": "Bhanuka Prabhath",
+  "contactPhone": "+94771234569",
+  "line1": "10 Galle Road",
+  "city": "Colombo",
+  "countryCode": "LK",
+  "isDefault": true
+}
+```
+
+**Success (`201 Created`):**
+```json
+{
+  "status": "success",
+  "message": "User address created successfully",
+  "data": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "userId": "22222222-2222-4222-8222-222222222222",
+    "label": "Home",
+    "addressType": "BOTH",
+    "recipientName": "Bhanuka Prabhath",
+    "contactPhone": "+94771234567",
+    "line1": "No. 25, Main Street",
+    "line2": "Near the town",
+    "city": "Welimada",
+    "state": "Uva Province",
+    "postalCode": "90200",
+    "countryCode": "LK",
+    "latitude": 6.9061,
+    "longitude": 80.9072,
+    "isDefault": true,
+    "createdAt": "2026-12-16T04:00:00.000Z",
+    "updatedAt": "2026-12-16T04:00:00.000Z"
+  }
+}
+```
+
+**Validation Errors (`400 Bad Request`):**
+- Invalid phone: `"contactPhone must be in E.164 format (e.g. +94771234567)"`
+- Invalid country code: `"countryCode must be a 2-letter uppercase ISO 3166-1 alpha-2 code (e.g. LK)"`
+- Max addresses reached: `"code": "MAX_ADDRESSES_EXCEEDED"`
+
+---
+
+### 4. Update Address (`PATCH /v1/users/me/addresses/:addressId`)
+
+- **Auth:** `Authorization: Bearer <access_token>`
+- **Path Params:** `addressId` (UUID)
+- **Note:** Empty `{}` payload returns `400 Bad Request`.
+
+```bash
+curl -X PATCH "http://localhost:3000/v1/users/me/addresses/11111111-1111-4111-8111-111111111111" \
+  -H "Authorization: Bearer <access_token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "label": "Updated Office",
+    "city": "Kandy"
+  }'
+```
+
+**Success (`200 OK`):** Returns updated `UserAddressResponseDto` in `data`.
+
+---
+
+### 5. Set Default Address (`PATCH /v1/users/me/addresses/:addressId/default`)
+
+- **Auth:** `Authorization: Bearer <access_token>`
+- **Path Params:** `addressId` (UUID)
+
+```bash
+curl -X PATCH "http://localhost:3000/v1/users/me/addresses/33333333-3333-4333-8333-333333333333/default" \
+  -H "Authorization: Bearer <access_token>"
+```
+
+**Success (`200 OK`):** Returns `UserAddressResponseDto` with `"isDefault": true` (idempotent).
+
+---
+
+### 6. Delete Address (`DELETE /v1/users/me/addresses/:addressId`)
+
+- **Auth:** `Authorization: Bearer <access_token>`
+- **Path Params:** `addressId` (UUID)
+- Deleting a non-default address preserves the current default. Deleting the default address automatically promotes the most recently created remaining address.
+
+```bash
+curl -X DELETE "http://localhost:3000/v1/users/me/addresses/11111111-1111-4111-8111-111111111111" \
+  -H "Authorization: Bearer <access_token>"
+```
+
+**Success (`200 OK`):**
+```json
+{
+  "status": "success",
+  "message": "User address deleted successfully",
+  "data": null
+}
+```
+
+---
+
+### 7. Internal: List User Addresses (`GET /v1/users/:userId/addresses`)
+
+- **Auth:** `x-service-token: <INTROSPECTION_SERVICE_TOKEN>`
+- **Path Params:** `userId` (UUID)
+- **Query Params:** `addressType` (optional: `SHIPPING | BILLING | BOTH`)
+
+```bash
+curl -X GET "http://localhost:3000/v1/users/22222222-2222-4222-8222-222222222222/addresses?addressType=SHIPPING" \
+  -H "x-service-token: <INTROSPECTION_SERVICE_TOKEN>"
+```
+
+**Missing/Invalid Service Token (`401 Unauthorized`):**
+```json
+{
+  "status": "failed",
+  "message": "Missing x-service-token header",
+  "error": {
+    "code": "AUTH_TOKEN_MISSING",
+    "details": [],
+    "correlationId": "..."
+  }
+}
+```
+
+---
+
+### 8. Internal: Get Single User Address (`GET /v1/users/:userId/addresses/:addressId`)
+
+- **Auth:** `x-service-token: <INTROSPECTION_SERVICE_TOKEN>`
+- **Path Params:** `userId` (UUID), `addressId` (UUID)
+
+```bash
+curl -X GET "http://localhost:3000/v1/users/22222222-2222-4222-8222-222222222222/addresses/11111111-1111-4111-8111-111111111111" \
+  -H "x-service-token: <INTROSPECTION_SERVICE_TOKEN>"
+```
+
+**Success (`200 OK`):** Returns `UserAddressResponseDto` in `data`.

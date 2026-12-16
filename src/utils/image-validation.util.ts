@@ -196,7 +196,6 @@ export async function validateAndSanitizeProfileImage(
     );
   }
 
-  const declaredMime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
   const rawDeclaredMime = (file.mimetype || '')
     .split(';')[0]
     .trim()
