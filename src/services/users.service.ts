@@ -1427,4 +1427,35 @@ export class UsersService implements OnModuleInit {
 
     return null;
   }
+
+  /**
+   * Looks up an active, non-deleted user by normalized E.164 mobile number
+   * for auth_service forgot-password RPCs without exposing profile PII.
+   */
+  async findActiveUserByMobile(
+    rawMobileNumber: string,
+  ): Promise<{ found: boolean; userId?: string }> {
+    const normalized =
+      typeof rawMobileNumber === 'string' ? rawMobileNumber.trim() : '';
+    if (!normalized || !/^\+[1-9]\d{6,14}$/.test(normalized)) {
+      return { found: false };
+    }
+
+    const res = await this.db.query<{ id: string }>(
+      `SELECT id
+       FROM users
+       WHERE mobile_number = $1
+         AND status = 'ACTIVE'
+         AND deleted_at IS NULL
+       LIMIT 1`,
+      [normalized],
+    );
+
+    const user = res.rows[0];
+    if (!user) {
+      return { found: false };
+    }
+
+    return { found: true, userId: user.id };
+  }
 }
