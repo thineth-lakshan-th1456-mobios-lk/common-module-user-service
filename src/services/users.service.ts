@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   ConflictException,
   HttpStatus,
   Inject,
@@ -587,8 +586,12 @@ export class UsersService implements OnModuleInit {
       );
     }
 
-    const validatedDob = hasDob ? this.assertValidDob(dto.dob!.trim()) : undefined;
-    const nextMobileNumber = hasMobileNumber ? dto.mobileNumber!.trim() : undefined;
+    const validatedDob = hasDob
+      ? this.assertValidDob(dto.dob!.trim())
+      : undefined;
+    const nextMobileNumber = hasMobileNumber
+      ? dto.mobileNumber!.trim()
+      : undefined;
 
     try {
       const updated = await this.dataSource.transaction(async (manager) => {
@@ -1016,7 +1019,7 @@ export class UsersService implements OnModuleInit {
             'User profile has already been completed',
           );
         }
-        
+
         if (userRow.status !== 'ACTIVE') {
           throw new ApiErrorException(
             HttpStatus.CONFLICT,

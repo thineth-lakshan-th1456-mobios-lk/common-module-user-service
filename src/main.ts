@@ -40,7 +40,6 @@ async function bootstrap() {
 
   app.set('trust proxy', 1);
 
-
   app.use((req: Request, res: Response, next: NextFunction) => {
     const correlationId = req.headers['x-correlation-id'];
     if (typeof correlationId === 'string' && correlationId.trim().length > 0) {
