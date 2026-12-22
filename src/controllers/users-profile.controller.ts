@@ -140,7 +140,11 @@ export class UsersProfileController {
     @Headers('x-correlation-id') rawCorrelationId?: string | string[],
   ) {
     const correlationId = this.resolveCorrelationId(rawCorrelationId, res);
-    return this.usersService.updateMyProfile(req.user!.sub, body, correlationId);
+    return this.usersService.updateMyProfile(
+      req.user!.sub,
+      body,
+      correlationId,
+    );
   }
 
   @Get(':userId')

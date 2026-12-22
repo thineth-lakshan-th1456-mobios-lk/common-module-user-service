@@ -34,20 +34,25 @@ describe('UsersService OAuth & Profile Completion', () => {
   const processedMessages = new Map<string, ProcessedMessageEntity>();
 
   const makeManager = () => ({
-    findOne: jest.fn(async (entity: unknown, opts: { where?: any }) => {
-      if (entity === ProcessedMessageEntity) {
-        return processedMessages.get(opts?.where?.idempotencyKey) ?? null;
-      }
-      if (entity === UserEntity) {
-        const where = opts?.where ?? {};
-        for (const u of users.values()) {
-          if (where.id && u.id === where.id) return u;
-          if (where.email && u.email === where.email) return u;
+    findOne: jest.fn(
+      async (entity: unknown, opts: { where?: Record<string, unknown> }) => {
+        if (entity === ProcessedMessageEntity) {
+          return (
+            processedMessages.get(String(opts?.where?.idempotencyKey ?? '')) ??
+            null
+          );
+        }
+        if (entity === UserEntity) {
+          const where = opts?.where ?? {};
+          for (const u of users.values()) {
+            if (where.id && u.id === where.id) return u;
+            if (where.email && u.email === where.email) return u;
+          }
+          return null;
         }
         return null;
-      }
-      return null;
-    }),
+      },
+    ),
     create: jest.fn((_entity: unknown, data: Record<string, unknown>) => ({
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -59,17 +64,25 @@ describe('UsersService OAuth & Profile Completion', () => {
       deletedAt: null,
       ...data,
     })),
-    save: jest.fn(async (entity: unknown, row: any) => {
-      if (entity === UserEntity) {
-        users.set(row.id, row);
+    save: jest.fn(
+      async (
+        entity: unknown,
+        row: Record<string, unknown> & { id?: string; idempotencyKey?: string },
+      ) => {
+        if (entity === UserEntity) {
+          users.set(row.id!, row as unknown as UserEntity);
+          return row;
+        }
+        if (entity === ProcessedMessageEntity) {
+          processedMessages.set(
+            row.idempotencyKey!,
+            row as unknown as ProcessedMessageEntity,
+          );
+          return row;
+        }
         return row;
-      }
-      if (entity === ProcessedMessageEntity) {
-        processedMessages.set(row.idempotencyKey, row);
-        return row;
-      }
-      return row;
-    }),
+      },
+    ),
     delete: jest.fn(
       async (
         entity: unknown,
@@ -155,8 +168,10 @@ describe('UsersService OAuth & Profile Completion', () => {
         {
           provide: getDataSourceToken(),
           useValue: {
-            transaction: jest.fn(async (fn: (m: any) => Promise<any>) =>
-              fn(makeManager()),
+            transaction: jest.fn(
+              async (
+                fn: (m: ReturnType<typeof makeManager>) => Promise<unknown>,
+              ) => fn(makeManager()),
             ),
           },
         },

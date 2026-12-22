@@ -1,11 +1,11 @@
 import { HttpStatus } from '@nestjs/common';
-import type sharpNamespace from 'sharp';
+import * as sharpImport from 'sharp';
 import { ApiErrorException } from '../common/errors/api-error.exception';
 
-const sharpModule = require('sharp') as
-  typeof sharpNamespace | { default: typeof sharpNamespace };
-const sharp =
-  typeof sharpModule === 'function' ? sharpModule : sharpModule.default;
+type SharpFactory = typeof sharpImport.default;
+const sharp: SharpFactory =
+  (sharpImport as unknown as { default?: SharpFactory }).default ??
+  (sharpImport as unknown as SharpFactory);
 
 export const DEFAULT_PROFILE_PICTURE_MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_PROFILE_IMAGE_WIDTH = 4096;
@@ -196,7 +196,6 @@ export async function validateAndSanitizeProfileImage(
     );
   }
 
-  const declaredMime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
   const rawDeclaredMime = (file.mimetype || '')
     .split(';')[0]
     .trim()
