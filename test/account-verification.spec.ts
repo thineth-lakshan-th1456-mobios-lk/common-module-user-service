@@ -32,7 +32,10 @@ import {
   VERIFICATION_DELIVERY,
   VerificationDeliveryPort,
 } from '../src/notifications/verification-delivery.interface';
-import { AccountVerificationService } from '../src/services/account-verification.service';
+import {
+  AUTH_EMAIL_VERIFIED_EVENT,
+  AccountVerificationService,
+} from '../src/services/account-verification.service';
 import { UsersService } from '../src/services/users.service';
 
 describe('REQ-12 Configurable Account Verification', () => {
@@ -687,6 +690,79 @@ describe('REQ-12 Configurable Account Verification', () => {
           loginUrl: 'http://localhost:5173/login',
         },
       });
+    });
+
+    it('enqueues auth.account.email_verified.v1 on email OTP verification and not on mobile OTP verification', async () => {
+      const userId = '44444444-4444-4444-8444-444444444444';
+      const emailUser = {
+        id: userId,
+        email: 'verified@example.test',
+        mobileNumber: '+94771234567',
+        registrationChannel: 'local',
+        emailVerified: false,
+        emailVerifiedAt: null,
+        emailOtpHash: AccountVerificationService.hashSecret('123456'),
+        emailOtpExpiresAt: new Date(Date.now() + 300_000),
+        emailOtpAttempts: 0,
+        mobileVerified: false,
+        mobileVerifiedAt: null,
+        mobileOtpHash: AccountVerificationService.hashSecret('654321'),
+        mobileOtpExpiresAt: new Date(Date.now() + 300_000),
+        mobileOtpAttempts: 0,
+        accountVerified: false,
+        accountVerifiedAt: null,
+        status: 'ACTIVE',
+      } as unknown as UserEntity;
+
+      const enqueued: Array<{ eventType: string; payload: Record<string, unknown> }> = [];
+      const outboxService = {
+        enqueueWithManager: jest.fn(async (_manager, params) => {
+          enqueued.push(params);
+          return 'outbox-1';
+        }),
+        triggerImmediateFlush: jest.fn().mockResolvedValue(1),
+      } as unknown as OutboxService;
+
+      const manager = {
+        getRepository: () => ({
+          createQueryBuilder: () => ({
+            setLock: () => ({
+              where: () => ({
+                getOne: async () => emailUser,
+              }),
+            }),
+          }),
+        }),
+        save: jest.fn(async (_entity, data) => data),
+      };
+
+      const dataSource = {
+        transaction: async <T>(fn: (m: typeof manager) => Promise<T>) => fn(manager),
+      };
+
+      const service = new AccountVerificationService(
+        new AccountVerificationConfig(),
+        { findOne: async () => null } as never,
+        dataSource as never,
+        {} as VerificationDeliveryPort,
+        outboxService,
+      );
+
+      const emailResult = await service.verifyEmail(userId, '123456', 'corr-ev-1');
+      expect(emailResult.emailVerified).toBe(true);
+      expect(enqueued).toHaveLength(1);
+      expect(enqueued[0].eventType).toBe(AUTH_EMAIL_VERIFIED_EVENT);
+      expect(enqueued[0].payload).toMatchObject({
+        userId,
+        email: 'verified@example.test',
+        correlationId: 'corr-ev-1',
+      });
+      expect(outboxService.triggerImmediateFlush).toHaveBeenCalledTimes(1);
+
+      const mobileResult = await service.verifyMobile(userId, '654321', 'corr-mv-1');
+      expect(mobileResult.mobileVerified).toBe(true);
+      expect(enqueued).toHaveLength(1);
+      expect(outboxService.triggerImmediateFlush).toHaveBeenCalledTimes(1);
     });
   });
 });
