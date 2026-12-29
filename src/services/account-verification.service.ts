@@ -6,7 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { createHash, randomInt, timingSafeEqual } from 'crypto';
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 import { ApiErrorException } from '../common/errors/api-error.exception';
 import {
@@ -20,6 +20,8 @@ import {
   VERIFICATION_DELIVERY,
   VerificationDeliveryPort,
 } from '../notifications/verification-delivery.interface';
+
+export const AUTH_EMAIL_VERIFIED_EVENT = 'auth.account.email_verified.v1';
 
 export const SOCIAL_OAUTH_AUTO_VERIFY_PROVIDERS = [
   'google',
@@ -379,8 +381,30 @@ export class AccountVerificationService {
       }
 
       this.recomputeAccountVerified(user, now);
-      return manager.save(UserEntity, user);
+      const saved = await manager.save(UserEntity, user);
+
+      if (isEmail && this.outboxService) {
+        const eventId = randomUUID();
+        await this.outboxService.enqueueWithManager(manager, {
+          eventType: AUTH_EMAIL_VERIFIED_EVENT,
+          aggregateId: saved.id,
+          correlationId,
+          payload: {
+            eventId,
+            userId: saved.id,
+            email: saved.email,
+            verifiedAt: now.toISOString(),
+            correlationId,
+          },
+        });
+      }
+
+      return saved;
     });
+
+    if (channel === 'email') {
+      void this.outboxService?.triggerImmediateFlush();
+    }
 
     this.logger.log(
       `[correlationId=${correlationId}] ${channel === 'email' ? 'Email' : 'Mobile'} verified for user=${updated.id} accountVerified=${updated.accountVerified}`,
